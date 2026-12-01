@@ -104,7 +104,7 @@ function toast(msg) {
 }
 async function write(action, payload, okMsg, busyText) {
   busy(true, busyText);
-  try { const data = await api(action, payload); setData(data); busy(false); if (data && data.warning) alert(data.warning); else if (okMsg) toast(okMsg); return true; }
+  try { const data = await api(action, payload); ui.lastWrite = data; setData(data); busy(false); if (data && data.warning) alert(data.warning); else if (okMsg) toast(okMsg); return true; }
   catch (e) { busy(false); if (e.message !== 'auth') alert(e.message); return false; }
 }
 
@@ -142,6 +142,7 @@ function setData(raw, silent) {
   d.orders.sort((a, b) => (b['受注日'] || '').localeCompare(a['受注日'] || '') || b.no.localeCompare(a.no));
   d.tMap = {}; d.tasks.forEach((t) => { d.tMap[t['タスクID']] = t; });
   d.projects = d.projects || []; d.pjMap = {}; d.projects.forEach((x) => { d.pjMap[x['プロジェクトID']] = x; });
+  d.projectLines = d.projectLines || []; d.pjLines = {}; d.projectLines.forEach((l) => { (d.pjLines[l['プロジェクト']] = d.pjLines[l['プロジェクト']] || []).push(l); });
   D = d;
   buildStock(d);
   buildPurchases(d);
@@ -253,7 +254,7 @@ window.addEventListener('hashchange', () => { ui.edit = false; render(); const m
 function tabOf(p) {
   const k = p[0] || '';
   if (/^(order|orders|new-order|po|new-po)$/.test(k)) return 'orders';
-  if (/^(sales|customer|customer-edit|project-edit)$/.test(k)) return 'sales';
+  if (/^(sales|customer|customer-edit|project|project-edit)$/.test(k)) return 'sales';
   if (/^(stock|stock-item|stock-op|stocktake|products|product-edit|suppliers|supplier-edit|materials|material-edit)$/.test(k)) return 'stock';
   if (/^(input|task|task-edit)$/.test(k)) return 'input';
   return 'dash';
@@ -284,6 +285,7 @@ function render() {
     case 'sales': html = viewSales(); break;
     case 'customer': html = viewCustomer(decodeURIComponent(p[1] || '')); break;
     case 'customer-edit': html = viewCustomerForm(decodeURIComponent(p[1] || 'new'), r.q.get('phase') || '', r.q.get('kind') || ''); break;
+    case 'project': html = viewProject(decodeURIComponent(p[1] || '')); break;
     case 'project-edit': html = viewProjectForm(decodeURIComponent(p[1] || 'new')); break;
     case 'stock': html = viewStock(); break;
     case 'stock-item': html = viewStockItem(decodeURIComponent(p[1] || '')); break;
@@ -304,6 +306,7 @@ function render() {
   if (p[0] === 'new-order') initOrderForm();
   if (p[0] === 'new-po') updPOForm();
   if (p[0] === 'product-edit') updBom();
+  if (p[0] === 'project-edit') updPjForm();
   if (p[0] === 'stock-op') updStockOp();
 }
 
@@ -938,22 +941,55 @@ function viewPersons() {
 }
 
 /* ---------- プロジェクト ---------- */
+const PJ_ITEMS = {
+  '収入': ['カード（Square）', '現金', 'PayPay', '銀行振込', '協賛・助成', 'その他'],
+  '費用': ['スタッフ参加費', '仕入・買い出し', '原料（事前仕入）', '備品', '交通・ガソリン', '会場（出店料・電源・ゴミ）', '決済手数料', '印刷', '宿泊', 'その他']
+};
+const yenS = (n) => (n < 0 ? '−' : '') + yen(Math.abs(n));
+const yenD = (n) => (n > 0 ? '+' : n < 0 ? '−' : '±') + yen(Math.abs(n));
+const has = (v) => v !== '' && v != null;
+function pjLines(id) { return D.pjLines[id] || []; }
+function pjCalc(x) {
+  const income = num(x['収入']), cost = num(x['費用']);
+  const r = { income, cost, result: income - cost, budget: num(x['予算']), salesPlan: num(x['売上計画']) };
+  r.hasPlan = has(x['売上計画']) && has(x['予算']);
+  r.planResult = r.hasPlan ? r.salesPlan - r.budget : null;
+  r.diff = r.hasPlan ? r.result - r.planResult : null;
+  r.limit = has(x['許容赤字']) && num(x['許容赤字']) ? -Math.abs(num(x['許容赤字'])) : null;
+  r.inLimit = r.limit == null ? null : r.result >= r.limit;
+  return r;
+}
+function pjPeriod(x) {
+  if (x['開始日'] && x['期日'] && x['開始日'] !== x['期日']) return ymd(x['開始日']) + '〜' + (x['開始日'].slice(0, 4) === x['期日'].slice(0, 4) ? md(x['期日']) : ymd(x['期日']));
+  return x['期日'] ? ymd(x['期日']) : x['開始日'] ? ymd(x['開始日']) + '〜' : '未設定';
+}
 function projectCard(x) {
-  const budget = num(x['予算']), cost = num(x['費用']), income = num(x['収入']);
-  const pct = budget ? Math.round(cost / budget * 100) : 0;
-  const warn = budget && pct >= 80;
-  const dd = x['期日'] ? due(x['期日']) : null;
   const st = x['状態'] || '進行中';
-  return '<div class="ocard" data-act="open" data-href="#/project-edit/' + encodeURIComponent(x['プロジェクトID']) + '"' + (st !== '進行中' ? ' style="opacity:.6"' : '') + '>' +
-    '<div class="l1"><b style="font-size:15px">' + esc(x['プロジェクト名']) + '</b><span class="badge">' + esc(st) + '</span></div>' +
-    '<div class="stat"><span>期日 <b' + (dd && dd.over && st === '進行中' ? ' style="color:var(--red)"' : '') + '>' + (x['期日'] ? ymd(x['期日']) : '未設定') + '</b></span>' + (income ? '<span>収入 <b>' + yen(income) + '</b></span>' : '') + '</div>' +
-    (budget ? '<div class="pbar"><i class="' + (warn ? 'warn' : '') + '" style="width:' + Math.min(pct, 100) + '%"></i></div><span class="note"' + (warn ? ' style="color:var(--amber);font-weight:700"' : '') + '>費用 ' + yen(cost) + '／予算 ' + yen(budget) + '（' + pct + '%）' + (warn ? '・予算の8割を超えました' : '') + '</span>'
-      : '<span class="note">予算は未設定です</span>') +
-    (x['メモ'] ? '<span class="note" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x['メモ']) + '</span>' : '') + '</div>';
+  const c = pjCalc(x);
+  const dd = x['期日'] ? due(x['期日']) : null;
+  let body;
+  if (st === '進行中') {
+    const pct = c.budget ? Math.round(c.cost / c.budget * 100) : 0;
+    const warn = c.budget && pct >= 80;
+    body = '<div class="stat"><span>期日 <b' + (dd && dd.over ? ' style="color:var(--red)"' : '') + '>' + pjPeriod(x) + '</b></span>' + (c.income ? '<span>収入 <b>' + yen(c.income) + '</b></span>' : '') + '</div>' +
+      (c.budget ? '<div class="pbar"><i class="' + (warn ? 'warn' : '') + '" style="width:' + Math.min(pct, 100) + '%"></i></div><span class="note"' + (warn ? ' style="color:var(--amber);font-weight:700"' : '') + '>費用 ' + yen(c.cost) + '／予算 ' + yen(c.budget) + '（' + pct + '%）' + (warn ? '・予算の8割を超えました' : '') + '</span>'
+        : '<span class="note">予算は未設定です</span>');
+  } else {
+    const any = c.income || c.cost;
+    body = '<div class="stat"><span>期間 <b>' + pjPeriod(x) + '</b></span>' + (any ? '<span>収支 <b style="color:var(--' + (c.result < 0 ? 'red' : 'green') + ')">' + yenS(c.result) + '</b></span>' : '') + '</div>' +
+      (any ? '<span class="note">収入 ' + yen(c.income) + '・費用 ' + yen(c.cost) +
+        (c.diff != null ? '・計画より ' + yenD(c.diff) : '') +
+        (c.inLimit != null ? '・許容ライン（' + yenS(c.limit) + '）' + (c.inLimit ? 'の内側' : 'を超えました') : '') + '</span>' : '<span class="note">収支は未入力です</span>');
+  }
+  const text = st === '進行中' ? x['メモ'] : (x['振り返り'] || x['メモ']);
+  return '<div class="ocard" data-act="open" data-href="#/project/' + encodeURIComponent(x['プロジェクトID']) + '"' + (st !== '進行中' ? ' style="opacity:.75"' : '') + '>' +
+    '<div class="l1"><b style="font-size:15px">' + esc(x['プロジェクト名']) + '</b><span class="badge">' + esc(st) + '</span></div>' + body +
+    (text ? '<span class="note" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(String(text).split('\n')[0]) + '</span>' : '') + '</div>';
 }
 function sortedProjects() {
   const rank = { '進行中': 0, '完了': 1, '中止': 2 };
-  return D.projects.slice().sort((a, b) => (rank[a['状態'] || '進行中'] - rank[b['状態'] || '進行中']) || (a['期日'] || '9').localeCompare(b['期日'] || '9'));
+  return D.projects.slice().sort((a, b) => (rank[a['状態'] || '進行中'] - rank[b['状態'] || '進行中']) ||
+    ((a['状態'] || '進行中') === '進行中' ? (a['期日'] || '9').localeCompare(b['期日'] || '9') : (b['期日'] || '').localeCompare(a['期日'] || '')));
 }
 function viewProjects() {
   const list = sortedProjects();
@@ -961,15 +997,83 @@ function viewProjects() {
     (list.map(projectCard).join('') || '<div class="empty">プロジェクトはまだありません</div>') +
     '<button class="btn primary" data-act="open" data-href="#/project-edit/new">＋ プロジェクトを追加</button></main>';
 }
+function pjBreakdown(id, kind, total) {
+  const ls = pjLines(id).filter((l) => l['区分'] === kind).sort((a, b) => num(b['金額']) - num(a['金額']));
+  if (!ls.length) return '';
+  return '<p class="sec-title">' + kind + 'の内訳</p><div class="card list">' + ls.map((l) => {
+    const raw = total ? num(l['金額']) / total * 100 : 0; const pct = raw >= 1 ? Math.round(raw) : Math.round(raw * 10) / 10;
+    return '<div class="pj-brk"><div class="h2row"><span>' + esc(l['費目'] || '（費目なし）') + (l['メモ'] ? '<span class="note" style="display:block">' + esc(l['メモ']) + '</span>' : '') + '</span><span style="flex:none;text-align:right"><b>' + yen(num(l['金額'])) + '</b><span class="note" style="display:block">' + pct + '%</span></span></div>' +
+      '<div class="pbar thin"><i class="' + (kind === '費用' ? 'cost' : '') + '" style="width:' + pct + '%"></i></div></div>';
+  }).join('') + '</div>';
+}
+function viewProject(id) {
+  const x = D.pjMap[id];
+  if (!x) return top('プロジェクト', { back: true }) + '<main class="view"><div class="empty">プロジェクトが見つかりません</div></main>';
+  const c = pjCalc(x); const st = x['状態'] || '進行中';
+  const res = '<b style="color:var(--' + (c.result < 0 ? 'red' : 'green') + ')">' + yenS(c.result) + '</b>';
+  const plan = c.hasPlan ? '<p class="sec-title">計画と実績</p><section class="card"><table class="pjtbl"><thead><tr><th></th><th>計画</th><th>実績</th><th>差</th></tr></thead><tbody>' +
+      '<tr><th>売上（収入）</th><td>' + yen(c.salesPlan) + '</td><td>' + yen(c.income) + '</td><td>' + yenD(c.income - c.salesPlan) + (c.salesPlan ? '<small>' + Math.round(c.income / c.salesPlan * 100) + '%</small>' : '') + '</td></tr>' +
+      '<tr><th>費用</th><td>' + yen(c.budget) + '</td><td>' + yen(c.cost) + '</td><td>' + yenD(c.cost - c.budget) + (c.budget ? '<small>' + Math.round(c.cost / c.budget * 100) + '%</small>' : '') + '</td></tr>' +
+      '<tr class="sum"><th>収支</th><td>' + yenS(c.planResult) + '</td><td>' + yenS(c.result) + '</td><td style="color:var(--' + (c.diff < 0 ? 'red' : 'green') + ')">' + yenD(c.diff) + '</td></tr></tbody></table>' +
+      (c.limit != null ? '<div class="note pad-s">許容できる赤字は ' + yenS(c.limit) + ' までです。実績の収支は' + (c.inLimit ? 'その内側に収まりました（余裕 ' + yen(c.result - c.limit) + '）。' : 'それを ' + yen(c.limit - c.result) + ' 超えました。') + '</div>' : '') + '</section>'
+    : (c.limit != null ? '<div class="note">許容できる赤字は ' + yenS(c.limit) + ' までです。実績の収支は' + (c.inLimit ? 'その内側です。' : 'それを超えています。') + '</div>' : '');
+  const lines = pjLines(id);
+  return top(x['プロジェクト名'] || 'プロジェクト', { back: true }) + '<main class="view" style="gap:12px">' +
+    '<div class="note"><span class="badge">' + esc(st) + '</span>　期間 ' + pjPeriod(x) + '</div>' +
+    '<section class="kpis"><div class="kpi"><span>収入</span><b>' + yen(c.income) + '</b></div><div class="kpi"><span>費用</span><b>' + yen(c.cost) + '</b></div><div class="kpi"><span>収支</span>' + res + '</div></section>' +
+    plan +
+    (lines.length ? '<div class="pjcols">' + '<div class="pjcol">' + pjBreakdown(id, '収入', c.income) + '</div><div class="pjcol">' + pjBreakdown(id, '費用', c.cost) + '</div></div>'
+      : '<div class="note">収支の明細はまだありません。編集画面で、収入と費用を費目ごとに追加できます。</div>') +
+    (x['振り返り'] ? '<p class="sec-title">振り返り</p><section class="card memo">' + esc(x['振り返り']) + '</section>' : '') +
+    (x['資料URL'] ? '<a class="btn ghost" href="' + esc(x['資料URL']) + '" target="_blank" rel="noopener">資料を開く</a>' : '') +
+    (x['メモ'] ? '<p class="sec-title">メモ</p><section class="card memo">' + esc(x['メモ']) + '</section>' : '') +
+    '<button class="btn primary" data-act="open" data-href="#/project-edit/' + encodeURIComponent(id) + '">編集する</button></main>';
+}
+function pjRowHtml(kind, item, amount, memo) {
+  return '<div class="pj-row" data-kind="' + kind + '"><span class="bk ' + (kind === '収入' ? 'in' : 'out') + '">' + kind + '</span>' +
+    '<input class="j_item" list="pjitems_' + (kind === '収入' ? 'in' : 'out') + '" placeholder="費目" value="' + esc(item) + '">' +
+    '<input class="j_amt" type="number" inputmode="numeric" placeholder="金額（円）" value="' + esc(amount) + '">' +
+    '<input class="j_memo" placeholder="メモ（任意）" value="' + esc(memo) + '">' +
+    '<button class="x" data-act="rmpjl" aria-label="削除">×</button></div>';
+}
+function pjRows() {
+  return [...document.querySelectorAll('#pj_rows .pj-row')].map((r) => ({ kind: r.dataset.kind, item: r.querySelector('.j_item').value.trim(), amount: r.querySelector('.j_amt').value, memo: r.querySelector('.j_memo').value.trim() }));
+}
+function updPjForm() {
+  const sec = document.getElementById('pjlsec'); if (!sec) return;
+  const rows = pjRows().filter((r) => num(r.amount));
+  const inc = rows.filter((r) => r.kind === '収入').reduce((s, r) => s + num(r.amount), 0);
+  const cost = rows.filter((r) => r.kind === '費用').reduce((s, r) => s + num(r.amount), 0);
+  const ii = document.querySelector('#pjform [data-f="収入"]'), ci = document.querySelector('#pjform [data-f="費用"]');
+  [ii, ci].forEach((e) => { if (e) e.disabled = rows.length > 0; });
+  if (rows.length) { ii.value = inc; ci.value = cost; }
+  const ri = num(ii.value), rc = num(ci.value);
+  document.getElementById('pj_sum').innerHTML = '<span class="note">' + (rows.length ? '明細の合計' : '手入力の値') + '：収入 ' + yen(ri) + '・費用 ' + yen(rc) + '</span><b style="color:var(--' + (ri - rc < 0 ? 'red' : 'green') + ')">収支 ' + yenS(ri - rc) + '</b>';
+}
 function viewProjectForm(id) {
   const x = id === 'new' ? { '状態': '進行中' } : (D.pjMap[id] || {});
   const f = (k, label, type, ph) => '<label>' + label + '<input data-f="' + k + '" type="' + (type || 'text') + '"' + (type === 'number' ? ' inputmode="numeric"' : '') + (ph ? ' placeholder="' + ph + '"' : '') + ' value="' + esc(x[k]) + '"></label>';
-  return top(id === 'new' ? 'プロジェクトを追加' : 'プロジェクトを編集', { back: true }) + '<main class="view" style="gap:12px"><section class="card pad form" id="pjform">' +
-    f('プロジェクト名', 'プロジェクト名', 'text', '例：Sawakai 冬イベント') +
-    '<div class="two"><label>状態<select data-f="状態">' + ['進行中', '完了', '中止'].map((v) => '<option' + (v === x['状態'] ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label>' + f('期日', '期日', 'date') + '</div>' +
-    '<div class="two">' + f('予算', '予算（円）', 'number') + f('費用', '費用の実績（円）', 'number') + '</div>' + f('収入', '収入（円）', 'number') +
-    '<label>メモ<textarea data-f="メモ">' + esc(x['メモ']) + '</textarea></label></section>' +
-    '<div class="note">費用と収入は、今は手で入力します。経費シートや受注との連動は第4段階で追加します。</div>' +
+  const lines = id === 'new' ? [] : pjLines(id);
+  const items = (kind) => { const s = new Set(PJ_ITEMS[kind]); D.projectLines.forEach((l) => { if (l['区分'] === kind && l['費目']) s.add(l['費目']); }); return [...s].map((v) => '<option value="' + esc(v) + '">').join(''); };
+  const past = id === 'new' ? D.projects.filter((p) => (p['状態'] || '進行中') !== '進行中' && p['振り返り']).sort((a, b) => (b['期日'] || '').localeCompare(a['期日'] || '')) : [];
+  return top(id === 'new' ? 'プロジェクトを追加' : 'プロジェクトを編集', { back: true }) + '<main class="view" style="gap:12px"><div id="pjform" style="display:flex;flex-direction:column;gap:12px">' +
+    (past.length ? '<section class="card pad"><b style="font-size:14px">過去のプロジェクトの振り返り</b><div class="note">計画を立てる前に確認してください。</div>' + past.map((p) => '<details class="pjpast"><summary>' + esc(p['プロジェクト名']) + '（' + pjPeriod(p) + '・収支 ' + yenS(pjCalc(p).result) + '）</summary><div class="memo">' + esc(p['振り返り']) + '</div></details>').join('') + '</section>' : '') +
+    '<section class="card pad form">' + f('プロジェクト名', 'プロジェクト名', 'text', '例：Sawakai 冬イベント') +
+    '<label>状態<select data-f="状態">' + ['進行中', '完了', '中止'].map((v) => '<option' + (v === x['状態'] ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label>' +
+    '<div class="two">' + f('開始日', '開始日', 'date') + f('期日', '期日（終了日）', 'date') + '</div></section>' +
+    '<section class="card pad form"><b style="font-size:14px">計画</b>' +
+    '<div class="two">' + f('売上計画', '売上の計画（円）', 'number') + f('予算', '費用の計画・予算（円）', 'number') + '</div>' +
+    f('許容赤字', '許容できる赤字（円）', 'number', '例：78000') + '<div class="note">赤字をいくらまで受け入れるかを、正の数で入力します。完了後に、収支がこの範囲に収まったかを表示します。</div></section>' +
+    '<section class="card pad form" id="pjlsec"><b style="font-size:14px">収支の明細</b>' +
+    '<div class="note">収入と費用を費目ごとに入力すると、合計を自動で計算します。明細がないときは、下の収入と費用を手で入力します。</div>' +
+    '<datalist id="pjitems_in">' + items('収入') + '</datalist><datalist id="pjitems_out">' + items('費用') + '</datalist>' +
+    '<div id="pj_rows" style="display:flex;flex-direction:column;gap:8px">' + lines.map((l) => pjRowHtml(l['区分'], l['費目'], l['金額'], l['メモ'])).join('') + '</div>' +
+    '<div class="btns"><button class="btn ghost" data-act="addpjl" data-kind="収入">＋ 収入を追加</button><button class="btn ghost" data-act="addpjl" data-kind="費用">＋ 費用を追加</button></div>' +
+    '<div class="two">' + f('収入', '収入の合計（円）', 'number') + f('費用', '費用の合計（円）', 'number') + '</div>' +
+    '<div class="sumbox" id="pj_sum"></div></section>' +
+    '<section class="card pad form"><label>振り返り<textarea data-f="振り返り" rows="8" placeholder="結果から言えること、次回に向けて変えること">' + esc(x['振り返り']) + '</textarea></label>' +
+    f('資料URL', '資料のURL（OneDrive、Google ドライブなど）', 'url', 'https://') +
+    '<label>メモ<textarea data-f="メモ">' + esc(x['メモ']) + '</textarea></label></section></div>' +
     '<button class="btn primary" data-act="saveproj" data-id="' + esc(id) + '">保存する</button>' + (id !== 'new' ? '<button class="btn danger" data-act="delproj" data-id="' + esc(id) + '">このプロジェクトを削除</button>' : '') + '</main>';
 }
 function viewCustomer(id) {
@@ -1346,7 +1450,19 @@ document.addEventListener('click', async (ev) => {
     case 'delcust': if (confirm('この取引先を削除しますか。元に戻せません')) { if (await write('deleteCustomer', { id }, '取引先を削除しました')) go('#/sales'); } break;
     case 'delproj': if (confirm('このプロジェクトを削除しますか。元に戻せません')) { if (await write('deleteProject', { id }, '削除しました')) { ui.salesTab = 'p'; go('#/sales'); } } break;
     case 'delprod': if (confirm('この商品を削除しますか。元に戻せません')) { if (await write('deleteProduct', { id }, '削除しました')) go('#/products'); } break;
-    case 'saveproj': { const v = formVals('#pjform'); if (!v['プロジェクト名']) { alert('プロジェクト名を入力してください'); break; } if (id !== 'new') v['プロジェクトID'] = id; if (await write('saveProject', v, '保存しました')) { ui.salesTab = 'p'; go('#/sales'); } break; }
+    case 'saveproj': {
+      const v = formVals('#pjform'); if (!v['プロジェクト名']) { alert('プロジェクト名を入力してください'); break; }
+      const rows = pjRows().filter((r) => r.item || r.amount || r.memo);
+      if (rows.some((r) => !r.item || !num(r.amount))) { alert('明細の費目と金額を入力してください。使わない行は × で消してください'); break; }
+      v.lines = rows.map((r) => ({ kind: r.kind, item: r.item, amount: num(r.amount), memo: r.memo }));
+      if (id !== 'new') v['プロジェクトID'] = id;
+      if (await write('saveProject', v, '保存しました')) {
+        const nid = id !== 'new' ? id : (ui.lastWrite && ui.lastWrite.savedId);
+        if (id !== 'new') { if (history.length > 1) history.back(); else go('#/project/' + encodeURIComponent(id)); }
+        else if (nid) location.replace('#/project/' + encodeURIComponent(nid)); else { ui.salesTab = 'p'; go('#/sales'); }
+      }
+      break;
+    }
     case 'editon': ui.edit = true; render(); break;
     case 'editoff': ui.edit = false; render(); break;
     case 'ship': await write('recordShip', { id, date: val('f_date'), tracking: val('f_track') }, '出荷を記録しました'); break;
@@ -1386,6 +1502,8 @@ document.addEventListener('click', async (ev) => {
     case 'saveprod': { const v = formVals('#pform'); if (!v['商品名']) { alert('商品名を入力してください'); break; } if (id !== 'new') v['商品ID'] = id; v.bom = bomRows(); if (v.bom.length) delete v['仕入単価']; if (await write('saveProduct', v, '保存しました')) go('#/products'); break; }
     case 'addbom': document.getElementById('bom_rows').insertAdjacentHTML('beforeend', bomRowHtml(el.dataset.kind, '', '', el.dataset.id)); updBom(); break;
     case 'rmbom': el.closest('.bom-row').remove(); updBom(); break;
+    case 'addpjl': document.getElementById('pj_rows').insertAdjacentHTML('beforeend', pjRowHtml(el.dataset.kind, '', '', '')); updPjForm(); markDirty(el); { const r = document.querySelectorAll('#pj_rows .pj-row'); r[r.length - 1].querySelector('.j_item').focus(); } break;
+    case 'rmpjl': el.closest('.pj-row').remove(); updPjForm(); markDirty(el); break;
     case 'savemat': { const v = formVals('#matform'); if (!v['資材名']) { alert('資材名を入力してください'); break; } if (id !== 'new') v['資材ID'] = id; if (await write('saveMaterial', v, '保存しました')) go('#/materials'); break; }
     case 'delmat': if (confirm('この資材を削除しますか。元に戻せません')) { if (await write('deleteMaterial', { id }, '削除しました')) go('#/materials'); } break;
     case 'savetask': { const v = formVals('#tform'); if (!v['作業'] || !v['期日']) { alert('作業と期日を入力してください'); break; } if (await write('saveTask', v, 'タスクを登録しました')) go('#/'); break; }
@@ -1423,6 +1541,7 @@ document.addEventListener('input', (ev) => {
   if (t.closest && t.closest('#oform')) updOrderForm();
   if (t.closest && t.closest('#poform')) updPOForm();
   if (t.closest && (t.closest('#bomsec') || t.closest('#pform'))) updBom();
+  if (t.closest && t.closest('#pjform')) updPjForm();
 });
 document.addEventListener('change', (ev) => {
   const t = ev.target;

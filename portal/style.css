@@ -318,3 +318,28 @@ a.kpi[href]:hover{box-shadow:0 0 0 2px var(--green-ll) inset}
 @media (min-width:1024px) and (max-width:1279px){
   .kpis.six{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
+/* プロジェクト（第7版） */
+.pj-row{display:grid;grid-template-columns:36px minmax(0,1fr) 120px minmax(0,1fr) 32px;gap:8px;align-items:center}
+.pj-row>*{min-width:0}
+.pj-row .bk{font-size:11px;font-weight:700;text-align:center;border-radius:6px;padding:3px 0}
+.pj-row .bk.in{color:var(--green);background:var(--green-l)}
+.pj-row .bk.out{color:var(--ink2);background:var(--bg)}
+.pj-row .x{border:0;background:none;color:var(--muted);font-size:20px;cursor:pointer;height:40px}
+@media (max-width:640px){.pj-row{grid-template-columns:36px minmax(0,1fr) minmax(0,1fr) 32px;row-gap:6px;padding-bottom:8px;border-bottom:1px solid var(--line)}.pj-row .j_item{grid-column:2/4}.pj-row .x{grid-row:1;grid-column:4}.pj-row .j_amt{grid-row:2;grid-column:2}.pj-row .j_memo{grid-row:2;grid-column:3}}
+.pj-brk{display:flex;flex-direction:column;gap:6px;padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px}
+.pj-brk:last-child{border-bottom:0}
+.pbar.thin,.pbar.thin i{height:5px}
+.pbar i.cost{background:var(--muted)}
+.pjtbl{width:100%;border-collapse:collapse;font-size:13px}
+.pjtbl th,.pjtbl td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.pjtbl th:first-child{text-align:left;color:var(--muted);font-weight:500}
+.pjtbl thead th{font-size:11px;color:var(--muted);font-weight:500}
+.pjtbl td small{display:block;font-size:11px;color:var(--muted)}
+.pjtbl tr.sum td,.pjtbl tr.sum th{font-weight:700;border-bottom:0}
+.pad-s{padding:10px 12px;border-top:1px solid var(--line)}
+.pjcols{display:flex;flex-direction:column;gap:12px}
+.pjcol{display:flex;flex-direction:column;gap:8px}
+@media (min-width:1024px){.pjcols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
+.pjpast{border-top:1px solid var(--line);padding:8px 0}
+.pjpast summary{cursor:pointer;font-size:13px}
+.pjpast .memo{padding:8px 0 0}
