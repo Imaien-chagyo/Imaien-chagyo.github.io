@@ -267,6 +267,7 @@ a.kpi[href]:hover{box-shadow:0 0 0 2px var(--green-ll) inset}
 /* 産地・栽培区分の札、原価の内訳 */
 .tag{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;background:var(--line);color:var(--ink2);font-size:11px;font-weight:500;vertical-align:middle}
 .tag.org{background:var(--green-l);color:var(--green-d)}
+.tag.smp{background:#FDEBD6;color:#B45309}
 .bom-row{display:grid;grid-template-columns:28px minmax(0,1fr) 110px 70px 32px;gap:8px;align-items:center}
 .bom-row>*{min-width:0}
 .bom-row .bk{font-size:11px;color:var(--muted)}
@@ -359,3 +360,5 @@ a.kpi[href]:hover{box-shadow:0 0 0 2px var(--green-ll) inset}
 .line-item .x{margin-top:18px}
 .l_unit:empty{display:none}
 .banner-amber{font-size:13px;color:var(--amber);background:var(--amber-ll);padding:10px 12px;border-radius:8px}
+.prow .c{white-space:normal}
+.prow .c .tag{margin-left:6px;margin-top:2px}

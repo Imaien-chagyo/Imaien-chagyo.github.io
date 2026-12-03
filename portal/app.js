@@ -1332,8 +1332,8 @@ function viewProducts() {
     const rv = atBasis(p, '小売単価（円）');
     const main = tab === '小売' ? (rv !== '' ? yenP(rv) + ' /' + esc(basisN(p) === 1 ? (p['単位'] || '') : basisLabel(p)) + sub('税込 ' + yenP(taxIn(p, rv))) : '小売価格 未設定') : priceLabel(p);
     const other = tab === '小売' ? (priceLabel(p) !== '未設定' ? sub('卸売 ' + priceLabel(p)) : '') : (retailLabel(p) ? sub('小売 ' + retailLabel(p)) : '');
-    return '<a class="row" href="#/product-edit/' + encodeURIComponent(p['商品ID']) + '"' + (truthy(p['販売中']) ? '' : ' style="opacity:.5"') + '><span class="c" style="color:var(--ink);font-weight:500">' + esc(p['商品名']) +
-      (p['栽培区分'] ? '<span class="tag' + (p['栽培区分'] === '有機' ? ' org' : '') + '">' + esc(p['栽培区分']) + '</span>' : '') +
+    return '<a class="row prow" href="#/product-edit/' + encodeURIComponent(p['商品ID']) + '"' + (truthy(p['販売中']) ? '' : ' style="opacity:.5"') + '><span class="c" style="color:var(--ink);font-weight:500">' + esc(p['商品名']) +
+      (p['栽培区分'] ? '<span class="tag' + (p['栽培区分'] === '有機' ? ' org' : '') + '">' + esc(p['栽培区分']) + '</span>' : '') + (truthy(p['サンプル']) ? '<span class="tag smp">サンプル</span>' : '') +
       sub((D.bomBy[p['商品ID']] ? '原価 ' + yenP(atBasis(p, '仕入単価')) + (basisN(p) !== 1 ? '/' + esc(basisLabel(p)) : '') + '（内訳から計算）' : (supName(p['仕入先']) ? esc(supName(p['仕入先'])) : '仕入先未設定') + (costOf(p) != null ? '・仕入 ' + yenP(atBasis(p, '仕入単価')) + (basisN(p) !== 1 ? '/' + esc(basisLabel(p)) : '') : '')) + '・税率' + (num(p['税率']) === 10 ? '10%' : '8%')) +
       '</span><span style="text-align:right;flex:none;max-width:55%">' + main + other + (tiersOf(p).length ? sub('ロット価格 ' + tiersOf(p).length + '段階') : '') + '</span></a>';
   }).join('');
@@ -1358,6 +1358,7 @@ function viewProductForm(id) {
     '<div class="two">' + f('小売単価（円）', '小売の販売単価（円、税抜）', 'number') + '<div class="note" id="p_retail" style="align-self:end;padding-bottom:12px"></div></div>' +
     '<div class="two"><label>仕入先<select data-f="仕入先"><option value="">未設定</option>' + sups.map((x) => '<option value="' + esc(x['仕入先ID']) + '"' + (x['仕入先ID'] === p['仕入先'] ? ' selected' : '') + '>' + esc(supLabel(x)) + '</option>').join('') + '</select></label>' + f('仕入単価', '標準の仕入単価（円、税抜）', 'number') + '</div>' +
     '<label>栽培区分<select data-f="栽培区分">' + [['', '未設定（資材やサービスなど）'], ['有機', '有機'], ['慣行', '慣行']].map((x) => '<option value="' + x[0] + '"' + (x[0] === (p['栽培区分'] || '') ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></label>' +
+    '<label class="check"><input type="checkbox" data-f="サンプル"' + (truthy(p['サンプル']) ? ' checked' : '') + '>サンプル（問屋から取り寄せた試供品、お客さまに渡す見本など）</label>' +
     '<label class="check"><input type="checkbox" data-f="販売中"' + (truthy(p['販売中']) ? ' checked' : '') + '>販売中</label>' +
     '<label class="check"><input type="checkbox" data-f="在庫管理"' + (id === 'new' || isStockItem(p) ? ' checked' : '') + '>在庫を管理する（サービスや配送料は外す）</label></section>' +
     tierSection(id, p) + bomSection(id) +
