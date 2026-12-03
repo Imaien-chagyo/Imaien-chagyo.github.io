@@ -17,6 +17,7 @@ mqPC.addEventListener && mqPC.addEventListener('change', () => { if (D) render()
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (v) => (typeof v === 'number' ? v : parseFloat(v)) || 0;
 const yen = (n) => '¥' + Math.round(n).toLocaleString('ja-JP');
+const yenP = (n) => '¥' + (Math.round(num(n) * 100) / 100).toLocaleString('ja-JP', { maximumFractionDigits: 2 });
 const eur = (n) => '€' + num(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const money = (n, cur) => (cur === 'EUR' ? eur(n) : yen(n));
 const man = (n) => { const v = n / 10000; return (Math.abs(v) >= 100 ? Math.round(v).toLocaleString('ja-JP') : (Math.round(v * 10) / 10).toLocaleString('ja-JP')) + '万円'; };
@@ -88,7 +89,8 @@ async function api(action, payload) {
   }
   return j.data;
 }
-function demoApi(action) {
+function demoApi(action, payload) {
+  window.__lastApi = { action, payload };
   if (action !== 'bootstrap') toast('デモ表示のため保存されません');
   return Promise.resolve(JSON.parse(JSON.stringify(window.DEMO_DATA)));
 }
@@ -212,6 +214,10 @@ function buildStock(d) {
     g.expiring.forEach((l) => { const dd = dayDiff(l.exp); d.stockActs.push({ '作業': '優先販売の検討', '案件名': label + (l.lot ? ' ' + l.lot : ''), '期日': addDays(l.exp, -90), href: '#/stock-item/' + encodeURIComponent(g.pid), label: dd < 0 ? '期限切れ' : '期限まで' + dd + '日', cls: dd <= 30 ? 'red' : 'amber', over: dd <= 30 }); });
   });
 }
+// 価格の基準数量（例：20g の袋で x 円）。空欄なら 1単位あたり。シートには1単位あたりの価格で保存する
+function basisN(p) { const n = num(p && p['基準数量']); return n > 0 ? n : 1; }
+function basisLabel(p) { return qtyFmt(basisN(p)) + ((p && p['単位']) || ''); }
+function atBasis(p, k) { const v = p[k]; return v === '' || v == null || isNaN(parseFloat(v)) ? '' : Math.round(num(v) * basisN(p) * 10000) / 10000; }
 function costOf(p) { const v = p ? p['仕入単価'] : ''; return v === '' || v == null || isNaN(parseFloat(v)) ? null : num(v); }
 /* 支払条件：帳合先があれば帳合先の条件。標準は請求日の翌月末払い。「日数指定」は請求日から支払サイト日数後 */
 function payOf(c) { const b = (c && c.bill) || c || {}; return String(b['支払条件'] || '') === '日数指定' ? { days: num(b['支払サイト日数']) || 30 } : { eom: true }; }
@@ -1114,14 +1120,14 @@ function viewCustomerForm(id, phase, kind) {
 /* ================= 在庫（商品） ================= */
 function priceLabel(p) {
   const a = [];
-  if (p['標準単価（円）'] !== '' && p['標準単価（円）'] != null) a.push(yen(p['標準単価（円）']));
-  if (p['標準単価（ユーロ）'] !== '' && p['標準単価（ユーロ）'] != null) a.push(eur(p['標準単価（ユーロ）']));
-  return a.length ? a.join('・') + (p['単位'] ? ' /' + esc(p['単位']) : '') : '未設定';
+  if (atBasis(p, '標準単価（円）') !== '') a.push(yenP(atBasis(p, '標準単価（円）')));
+  if (atBasis(p, '標準単価（ユーロ）') !== '') a.push(eur(atBasis(p, '標準単価（ユーロ）')));
+  return a.length ? a.join('・') + (p['単位'] ? ' /' + esc(basisN(p) === 1 ? p['単位'] : basisLabel(p)) : '') : '未設定';
 }
 function lotText(l) { return (l.lot ? 'ロット ' + l.lot : 'ロットなし') + (l.exp ? '・賞味期限 ' + ymd(l.exp) : ''); }
 function costLine(g) {
   const u = g.p['単位'] || '';
-  return (g.sup ? esc(g.sup['仕入先名']) : '仕入先未設定') + '・' + (g.unit ? '単価 ' + yen(g.unit) + (u ? '/' + esc(u) : '') : '単価未設定') + (g.value ? '・在庫金額 ' + yen(g.value) : '');
+  return (g.sup ? esc(g.sup['仕入先名']) : '仕入先未設定') + '・' + (g.unit ? '単価 ' + yenP(g.unit) + (u ? '/' + esc(u) : '') : '単価未設定') + (g.value ? '・在庫金額 ' + yen(g.value) : '');
 }
 function stockCard(g, showLoc) {
   const u = g.p['単位'] || '';
@@ -1273,7 +1279,7 @@ async function saveStocktake() {
 function viewProducts() {
   const ps = D.products.slice().sort((a, b) => (a['商品名'] || '').localeCompare(b['商品名'] || '', 'ja'));
   const rows = ps.map((p) => '<a class="row" href="#/product-edit/' + encodeURIComponent(p['商品ID']) + '"' + (truthy(p['販売中']) ? '' : ' style="opacity:.5"') + '><span class="c" style="color:var(--ink);font-weight:500">' + esc(p['商品名']) +
-    (p['栽培区分'] ? '<span class="tag' + (p['栽培区分'] === '有機' ? ' org' : '') + '">' + esc(p['栽培区分']) + '</span>' : '') + '<span class="note" style="display:block;font-weight:400">' + (D.bomBy[p['商品ID']] ? '原価 ' + yen(costOf(p)) + '（内訳から計算）' : (supName(p['仕入先']) ? esc(supName(p['仕入先'])) : '仕入先未設定') + (costOf(p) != null ? '・仕入 ' + yen(costOf(p)) : '')) + '・税率' + (num(p['税率']) === 10 ? '10%' : '8%') + '</span></span><span class="note" style="flex:none">' +
+    (p['栽培区分'] ? '<span class="tag' + (p['栽培区分'] === '有機' ? ' org' : '') + '">' + esc(p['栽培区分']) + '</span>' : '') + '<span class="note" style="display:block;font-weight:400">' + (D.bomBy[p['商品ID']] ? '原価 ' + yenP(atBasis(p, '仕入単価')) + (basisN(p) !== 1 ? '/' + esc(basisLabel(p)) : '') + '（内訳から計算）' : (supName(p['仕入先']) ? esc(supName(p['仕入先'])) : '仕入先未設定') + (costOf(p) != null ? '・仕入 ' + yenP(atBasis(p, '仕入単価')) + (basisN(p) !== 1 ? '/' + esc(basisLabel(p)) : '') : '')) + '・税率' + (num(p['税率']) === 10 ? '10%' : '8%') + '</span></span><span class="note" style="flex:none">' +
     priceLabel(p) + '</span></a>').join('');
   return top('商品マスタ', { back: true }) + '<main class="view" style="gap:12px">' +
     '<div class="h2row"><p class="sec-title">商品（' + ps.length + '件）</p><span class="note">標準の販売単価</span></div><div class="card list">' + rows + '</div>' +
@@ -1281,11 +1287,14 @@ function viewProducts() {
 }
 function viewProductForm(id) {
   const p = id === 'new' ? { '単位': 'kg', '販売中': true, '税率': 8 } : (D.pMap[id] || {});
-  const f = (k, label, type) => '<label>' + label + '<input data-f="' + k + '" type="' + (type || 'text') + '"' + (type === 'number' ? ' step="any" inputmode="decimal"' : '') + ' value="' + esc(p[k]) + '"></label>';
+  const PRICE_KEYS = ['標準単価（円）', '標準単価（ユーロ）', '仕入単価'];
+  const f = (k, label, type) => '<label>' + label + '<input data-f="' + k + '" type="' + (type || 'text') + '"' + (type === 'number' ? ' step="any" inputmode="decimal"' : '') + ' value="' + esc(PRICE_KEYS.indexOf(k) >= 0 ? atBasis(p, k) : p[k]) + '"></label>';
   const sups = D.suppliers.slice().sort((a, b) => (a['仕入先名'] || '').localeCompare(b['仕入先名'] || '', 'ja'));
   return top(id === 'new' ? '商品を追加' : '商品を編集', { back: true }) + '<main class="view" style="gap:12px"><section class="card pad form" id="pform">' + f('商品名', '商品名') + f('英語の商品名', '英語の商品名（英語の請求書用）') +
-    '<div class="two"><label>単位<select data-f="単位">' + ['kg', '個', '袋'].map((x) => '<option' + (x === p['単位'] ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label>' +
-    '<label>消費税率<select data-f="税率"><option value="8"' + (num(p['税率']) !== 10 ? ' selected' : '') + '>8%（軽減税率・飲食料品）</option><option value="10"' + (num(p['税率']) === 10 ? ' selected' : '') + '>10%（サービス・配送料など）</option></select></label></div>' +
+    '<div class="two"><label>単位<select data-f="単位">' + ['kg', 'g', '個', '袋'].concat(p['単位'] && ['kg', 'g', '個', '袋'].indexOf(p['単位']) < 0 ? [p['単位']] : []).map((x) => '<option' + (x === p['単位'] ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label>' +
+    '<label>数量（任意）<input data-f="基準数量" type="number" step="any" min="0" inputmode="decimal" placeholder="1" value="' + esc(p['基準数量']) + '"></label></div>' +
+    '<div class="note" id="pbasis"></div>' +
+    '<label>消費税率<select data-f="税率"><option value="8"' + (num(p['税率']) !== 10 ? ' selected' : '') + '>8%（軽減税率・飲食料品）</option><option value="10"' + (num(p['税率']) === 10 ? ' selected' : '') + '>10%（サービス・配送料など）</option></select></label>' +
     '<div class="two">' + f('標準単価（円）', '標準の販売単価（円、税抜）', 'number') + f('標準単価（ユーロ）', '標準の販売単価（ユーロ）', 'number') + '</div>' +
     '<div class="two"><label>仕入先<select data-f="仕入先"><option value="">未設定</option>' + sups.map((x) => '<option value="' + esc(x['仕入先ID']) + '"' + (x['仕入先ID'] === p['仕入先'] ? ' selected' : '') + '>' + esc(supLabel(x)) + '</option>').join('') + '</select></label>' + f('仕入単価', '標準の仕入単価（円、税抜）', 'number') + '</div>' +
     '<label>栽培区分<select data-f="栽培区分">' + [['', '未設定（資材やサービスなど）'], ['有機', '有機'], ['慣行', '慣行']].map((x) => '<option value="' + x[0] + '"' + (x[0] === (p['栽培区分'] || '') ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></label>' +
@@ -1317,7 +1326,7 @@ function bomRows() {
 function bomSection(id) {
   const rows = (D.bomBy[id] || []).map((b) => bomRowHtml(b['種類'], b['部品'], b['数量'], id)).join('');
   return '<section class="card pad form" id="bomsec"><div class="h2row"><b style="font-size:14px">原価の内訳（小売商品など）</b><span class="note">任意</span></div>' +
-    '<div class="note">原料の商品（例：ゆたかみどり 25g）と資材（例：箱、アルミ袋、シール）を組み合わせると、1単位あたりの原価を自動で計算し、標準の仕入単価として保存します。原料の原価は商品マスタの仕入単価、資材の原価は資材マスタの単価を使います。</div>' +
+    '<div class="note">原料の商品（例：ゆたかみどり 25g）と資材（例：箱、アルミ袋、シール）を組み合わせると、上の単位と数量あたり（数量が空欄なら1単位あたり）の原価を自動で計算し、標準の仕入単価として保存します。原料の原価は商品マスタの仕入単価、資材の原価は資材マスタの単価を使います。g 単位の原料は g で入力します。</div>' +
     '<div id="bom_rows" style="display:flex;flex-direction:column;gap:8px">' + rows + '</div>' +
     '<div class="btns"><button class="btn ghost" data-act="addbom" data-kind="商品" data-id="' + esc(id) + '">＋ 原料を追加</button><button class="btn ghost" data-act="addbom" data-kind="資材" data-id="' + esc(id) + '">＋ 資材を追加</button></div>' +
     '<div class="sumbox" id="bom_sum"></div></section>';
@@ -1335,7 +1344,9 @@ function updBom() {
   const costIn = document.querySelector('#pform [data-f="仕入単価"]');
   if (costIn) { costIn.disabled = n > 0; if (n > 0) costIn.value = Math.round(total * 100) / 100; }
   const price = num(val2('#pform [data-f="標準単価（円）"]')); const unit = val2('#pform [data-f="単位"]') || '単位';
-  document.getElementById('bom_sum').innerHTML = n ? '<span class="note">原価（1' + esc(unit) + 'あたり）</span><b>' + yen(Math.round(total * 100) / 100) + '</b>' + (price ? '<span class="note" style="flex-basis:100%">販売単価 ' + yen(price) + ' に対する原価率 ' + Math.round(total / price * 1000) / 10 + '%・粗利 ' + yen(Math.round((price - total) * 100) / 100) + '</span>' : '') : '<span class="note">内訳がないときは、上の「標準の仕入単価」をそのまま使います。</span>';
+  const bn = num(val2('#pform [data-f="基準数量"]')) > 0 ? num(val2('#pform [data-f="基準数量"]')) : 1; const basis = qtyFmt(bn) + unit;
+  const pb = document.getElementById('pbasis'); if (pb) { const cost = num(val2('#pform [data-f="仕入単価"]')); const per = []; if (price) per.push('販売 ' + yenP(price / bn)); if (cost) per.push('仕入 ' + yenP(cost / bn)); pb.innerHTML = bn !== 1 ? '販売単価と仕入単価は <b>' + esc(basis) + 'あたり</b>の金額を入力します。' + (per.length ? '1' + esc(unit) + 'あたりに直すと、' + per.join('、') + 'です。' : '') + '受注や在庫の数量は ' + esc(unit) + ' で数えます。' : '数量が空欄のため、販売単価と仕入単価は <b>1' + esc(unit) + 'あたり</b>の金額です。サンプルの小袋などは、数量に袋の中身の量（例：単位 g、数量 20）を入れます。'; }
+  document.getElementById('bom_sum').innerHTML = n ? '<span class="note">原価（' + esc(basis) + 'あたり）</span><b>' + yen(Math.round(total * 100) / 100) + '</b>' + (price ? '<span class="note" style="flex-basis:100%">販売単価 ' + yen(price) + ' に対する原価率 ' + Math.round(total / price * 1000) / 10 + '%・粗利 ' + yen(Math.round((price - total) * 100) / 100) + '</span>' : '') : '<span class="note">内訳がないときは、上の「標準の仕入単価」をそのまま使います。</span>';
 }
 function viewMaterials() {
   const used = {}; D.boms.forEach((b) => { if (b['種類'] === '資材') used[b['部品']] = (used[b['部品']] || 0) + 1; });
@@ -1499,7 +1510,7 @@ document.addEventListener('click', async (ev) => {
     case 'savecust': { const v = formVals('#cform'); if (!v['取引先名']) { alert('取引先名を入力してください'); break; } if (id !== 'new') v['取引先ID'] = id; const before = new Set(D.customers.map((c) => c['取引先ID'])); if (await write('saveCustomer', v, '保存しました')) { const n = id !== 'new' ? D.cMap[id] : D.customers.find((c) => !before.has(c['取引先ID'])); go(n ? '#/customer/' + encodeURIComponent(n['取引先ID']) : '#/sales'); } break; }
     case 'savesup': { const v = formVals('#supform'); if (!v['仕入先名']) { alert('仕入先名を入力してください'); break; } if (id !== 'new') v['仕入先ID'] = id; if (await write('saveSupplier', v, '保存しました')) go('#/suppliers'); break; }
     case 'delsup': if (confirm('この仕入先を削除しますか。元に戻せません')) { if (await write('deleteSupplier', { id }, '削除しました')) go('#/suppliers'); } break;
-    case 'saveprod': { const v = formVals('#pform'); if (!v['商品名']) { alert('商品名を入力してください'); break; } if (id !== 'new') v['商品ID'] = id; v.bom = bomRows(); if (v.bom.length) delete v['仕入単価']; if (await write('saveProduct', v, '保存しました')) go('#/products'); break; }
+    case 'saveprod': { const v = formVals('#pform'); if (!v['商品名']) { alert('商品名を入力してください'); break; } if (id !== 'new') v['商品ID'] = id; { const n = num(v['基準数量']) > 0 ? num(v['基準数量']) : 1; if (v['基準数量'] !== '' && !(num(v['基準数量']) > 0)) { alert('数量は0より大きい数を入力してください'); break; } ['標準単価（円）', '標準単価（ユーロ）', '仕入単価'].forEach((k) => { if (v[k] !== '' && v[k] != null) v[k] = num(v[k]) / n; }); } v.bom = bomRows(); if (v.bom.length) delete v['仕入単価']; if (await write('saveProduct', v, '保存しました')) go('#/products'); break; }
     case 'addbom': document.getElementById('bom_rows').insertAdjacentHTML('beforeend', bomRowHtml(el.dataset.kind, '', '', el.dataset.id)); updBom(); break;
     case 'rmbom': el.closest('.bom-row').remove(); updBom(); break;
     case 'addpjl': document.getElementById('pj_rows').insertAdjacentHTML('beforeend', pjRowHtml(el.dataset.kind, '', '', '')); updPjForm(); markDirty(el); { const r = document.querySelectorAll('#pj_rows .pj-row'); r[r.length - 1].querySelector('.j_item').focus(); } break;
