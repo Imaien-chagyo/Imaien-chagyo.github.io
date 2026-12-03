@@ -22,6 +22,8 @@ const eur = (n) => '€' + num(n).toLocaleString('en-US', { minimumFractionDigit
 const money = (n, cur) => (cur === 'EUR' ? eur(n) : yen(n));
 const man = (n) => { const v = n / 10000; return (Math.abs(v) >= 100 ? Math.round(v).toLocaleString('ja-JP') : (Math.round(v * 10) / 10).toLocaleString('ja-JP')) + '万円'; };
 const truthy = (v) => v === true || v === 'TRUE' || v === 'true';
+// 一覧に出さない商品・資材（アーカイブ、または取引の記録を残して削除したもの）
+const hiddenItem = (x) => !!x && (truthy(x['アーカイブ']) || truthy(x['削除済み']));
 const qtyFmt = (q) => (Math.round(num(q) * 1000) / 1000).toLocaleString('ja-JP');
 
 function todayStr() { return D && D.today ? D.today : isoDate(new Date()); }
@@ -123,7 +125,7 @@ function setData(raw, silent) {
   Object.keys(d.invByOrder).forEach((k) => d.invByOrder[k].sort((a, b) => num(b['版']) - num(a['版'])));
   d.pMap = {}; d.products.forEach((p) => { d.pMap[p['商品ID']] = p; });
   // 削除済み（取引の記録が残っている商品）は、一覧や選択肢から外し、過去の記録の表示用に pMap にだけ残す
-  d.products = d.products.filter((p) => !truthy(p['削除済み']));
+  d.productsAll = d.products; d.products = d.products.filter((p) => !hiddenItem(p));
   d.aMap = {}; d.actions.forEach((a) => { d.aMap[a['参照ID']] = a; });
   const byO = {}; d.lines.forEach((l) => { (byO[l['受注ID']] = byO[l['受注ID']] || []).push(l); });
   const fx = d.eurjpy ? d.eurjpy.rate : 0;
@@ -151,7 +153,7 @@ function setData(raw, silent) {
   D = d;
   buildStock(d);
   buildPurchases(d);
-  d.materials = d.materials || []; d.boms = d.boms || []; d.matMap = {}; d.materials.forEach((m) => { d.matMap[m['資材ID']] = m; }); d.materials = d.materials.filter((m) => !truthy(m['削除済み']));
+  d.materials = d.materials || []; d.boms = d.boms || []; d.matMap = {}; d.materials.forEach((m) => { d.matMap[m['資材ID']] = m; }); d.materialsAll = d.materials; d.materials = d.materials.filter((m) => !hiddenItem(m));
   d.bomBy = {}; d.boms.forEach((b) => { (d.bomBy[b['商品']] = d.bomBy[b['商品']] || []).push(b); });
   d.priceTiers = d.priceTiers || []; d.tiersBy = {}; d.priceTiers.forEach((t) => { (d.tiersBy[t['商品']] = d.tiersBy[t['商品']] || []).push(t); });
   Object.keys(d.tiersBy).forEach((k) => d.tiersBy[k].sort((a, b) => num(a['最小数量']) - num(b['最小数量'])));
@@ -211,7 +213,7 @@ function buildStock(d) {
     g.expiring = g.lotList.filter((l) => l.qty > 0 && l.exp && dayDiff(l.exp) <= 90);
     return g;
   });
-  d.stock = d.stock.filter((g) => !truthy(g.p['削除済み']));
+  d.stock = d.stock.filter((g) => !hiddenItem(g.p));
   d.sMap = {}; d.stock.forEach((g) => { d.sMap[g.pid + '|' + g.loc] = g; });
   d.stockActs = [];
   d.stock.forEach((g) => {
@@ -288,7 +290,7 @@ function tabOf(p) {
   if (/^(order|orders|new-order|po|new-po)$/.test(k)) return 'orders';
   if (/^(sales|customer|customer-edit|project|project-edit)$/.test(k)) return 'sales';
   if (/^(stock|stock-item|stock-op|stocktake)$/.test(k)) return 'stock';
-  if (/^(masters|products|product-edit|suppliers|supplier-edit|materials|material-edit)$/.test(k)) return 'master';
+  if (/^(masters|archive|products|product-edit|suppliers|supplier-edit|materials|material-edit)$/.test(k)) return 'master';
   if (/^(input|task|task-edit)$/.test(k)) return 'input';
   return 'dash';
 }
@@ -325,6 +327,7 @@ function render() {
     case 'stock-op': html = viewStockOp(p[1] || 'in', r.q); break;
     case 'stocktake': html = viewStocktake(r.q.get('l') || CONFIG.LOCATIONS[0]); break;
     case 'masters': html = viewMasters(); break;
+    case 'archive': html = viewArchive(); break;
     case 'products': html = viewProducts(); break;
     case 'product-edit': html = viewProductForm(decodeURIComponent(p[1] || 'new')); break;
     case 'suppliers': html = viewSuppliers(); break;
@@ -1226,7 +1229,7 @@ function viewMasters() {
     row('#/products', '商品マスタ', '販売する商品、卸売と小売の価格、ロット価格、原価の内訳（卸売 ' + cnt('卸売') + '件・小売 ' + cnt('小売') + '件）', D.products.length) +
     row('#/suppliers', '仕入先マスタ', '問屋と産地、連絡先、支払条件', D.suppliers.length) +
     row('#/materials', '資材マスタ', '箱、袋、シールなど、原価の内訳に使う資材と単価', D.materials.length) +
-    '</div></main>';
+    '</div><a class="note" href="#/archive" style="align-self:flex-end;color:var(--muted)">アーカイブ・削除済み（' + (D.productsAll.filter(hiddenItem).length + D.materialsAll.filter(hiddenItem).length) + '件）›</a></main>';
 }
 function viewStockItem(pid) {
   const p = D.pMap[pid];
@@ -1344,7 +1347,7 @@ function viewProductForm(id) {
   const PRICE_KEYS = ['標準単価（円）', '標準単価（ユーロ）', '仕入単価', '小売単価（円）'];
   const f = (k, label, type) => '<label>' + label + '<input data-f="' + k + '" type="' + (type || 'text') + '"' + (type === 'number' ? ' step="any" inputmode="decimal"' : '') + ' value="' + esc(PRICE_KEYS.indexOf(k) >= 0 ? atBasis(p, k) : p[k]) + '"></label>';
   const sups = D.suppliers.slice().sort((a, b) => (a['仕入先名'] || '').localeCompare(b['仕入先名'] || '', 'ja'));
-  return top(id === 'new' ? '商品を追加' : '商品を編集', { back: true }) + '<main class="view" style="gap:12px"><section class="card pad form" id="pform">' + f('商品名', '商品名') + f('英語の商品名', '英語の商品名（英語の請求書用）') +
+  return top(id === 'new' ? '商品を追加' : '商品を編集', { back: true }) + '<main class="view" style="gap:12px">' + archBanner(p) + '<section class="card pad form" id="pform">' + f('商品名', '商品名') + f('英語の商品名', '英語の商品名（英語の請求書用）') +
     '<div class="two"><label>単位<select data-f="単位">' + ['kg', 'g', '個', '袋'].concat(p['単位'] && ['kg', 'g', '個', '袋'].indexOf(p['単位']) < 0 ? [p['単位']] : []).map((x) => '<option' + (x === p['単位'] ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label>' +
     '<label>数量（任意）<input data-f="基準数量" type="number" step="any" min="0" inputmode="decimal" placeholder="1" value="' + esc(p['基準数量']) + '"></label></div>' +
     '<div class="note" id="pbasis"></div>' +
@@ -1359,7 +1362,7 @@ function viewProductForm(id) {
     '<label class="check"><input type="checkbox" data-f="在庫管理"' + (id === 'new' || isStockItem(p) ? ' checked' : '') + '>在庫を管理する（サービスや配送料は外す）</label></section>' +
     tierSection(id, p) + bomSection(id) +
     '<div class="note">輸出（海外の取引先）の請求書は免税になるため、税率の設定は国内の請求書だけに使います。</div><button class="btn primary" data-act="saveprod" data-id="' + esc(id) + '">保存する</button>' +
-    (id !== 'new' ? '<button class="btn ghost" data-act="p2m" data-id="' + esc(id) + '">資材マスタに移す</button><button class="btn danger" data-act="delprod" data-id="' + esc(id) + '">この商品を削除</button><div id="delbox_slot"></div>' : '') + '</main>';
+    (id !== 'new' ? archBtn('prod', id, p) + '<button class="btn ghost" data-act="p2m" data-id="' + esc(id) + '">資材マスタに移す</button><button class="btn danger" data-act="delprod" data-id="' + esc(id) + '">この商品を削除</button><div id="delbox_slot"></div>' : '') + '</main>';
 }
 /* ---------- 数量別の販売単価（ロット価格） ---------- */
 function tierRowHtml(min, jpy, eurv, memo) {
@@ -1435,6 +1438,32 @@ function updBom() {
   const pb = document.getElementById('pbasis'); if (pb) { const cost = num(val2('#pform [data-f="仕入単価"]')); const per = []; if (price) per.push('販売 ' + yenP(price / bn)); if (cost) per.push('仕入 ' + yenP(cost / bn)); pb.innerHTML = bn !== 1 ? '販売単価と仕入単価は <b>' + esc(basis) + 'あたり</b>の金額を入力します。' + (per.length ? '1' + esc(unit) + 'あたりに直すと、' + per.join('、') + 'です。' : '') + '受注や在庫の数量は ' + esc(unit) + ' で数えます。' : '数量が空欄のため、販売単価と仕入単価は <b>1' + esc(unit) + 'あたり</b>の金額です。サンプルの小袋などは、数量に袋の中身の量（例：単位 g、数量 20）を入れます。'; }
   document.getElementById('bom_sum').innerHTML = n ? '<span class="note">原価（' + esc(basis) + 'あたり）</span><b>' + yen(Math.round(total * 100) / 100) + '</b>' + (price ? '<span class="note" style="flex-basis:100%">販売単価 ' + yen(price) + ' に対する原価率 ' + Math.round(total / price * 1000) / 10 + '%・粗利 ' + yen(Math.round((price - total) * 100) / 100) + '</span>' : '') : '<span class="note">内訳がないときは、上の「標準の仕入単価」をそのまま使います。</span>';
 }
+/* ---------- アーカイブ（一覧から隠す。マスタの「アーカイブ・削除済み」から戻せる） ---------- */
+function archBtn(kind, id, x) {
+  return hiddenItem(x) ? '<button class="btn primary" data-act="unarch" data-kind="' + kind + '" data-id="' + esc(id) + '">一覧に戻す</button>'
+    : '<button class="btn ghost" data-act="arch" data-kind="' + kind + '" data-id="' + esc(id) + '">アーカイブする</button>';
+}
+function archBanner(x) {
+  if (!hiddenItem(x)) return '';
+  return '<div class="banner-amber">' + (truthy(x['削除済み']) ? '削除済みです（取引の記録があるため残しています）。' : 'アーカイブ中です。') + '一覧や選択肢には出ません。下の「一覧に戻す」で戻せます。</div>';
+}
+function viewArchive() {
+  const row = (kind, x) => {
+    const id = kind === 'prod' ? x['商品ID'] : x['資材ID'];
+    const name = kind === 'prod' ? x['商品名'] : x['資材名'];
+    const href = (kind === 'prod' ? '#/product-edit/' : '#/material-edit/') + encodeURIComponent(id);
+    const sub = kind === 'prod' ? '商品・' + saleCat(x) + (supName(x['仕入先']) ? '・' + esc(supName(x['仕入先'])) : '') : '資材・' + (supName(x['仕入先']) ? esc(supName(x['仕入先'])) + '・' : '') + '単価 ' + (hasV(x['単価']) ? yenP(x['単価']) + '/' + esc(x['単位'] || '') : '未設定');
+    return '<div class="row"><a class="c" href="' + href + '" style="color:var(--ink);font-weight:500;text-decoration:none;flex:1;min-width:0">' + esc(name) + '<span class="note" style="display:block;font-weight:400">' + sub + '</span></a><button class="btn ghost" style="flex:none;width:auto;padding:8px 14px;font-size:13px" data-act="unarch" data-kind="' + kind + '" data-id="' + esc(id) + '">一覧に戻す</button></div>';
+  };
+  const sec = (title, note, items) => '<p class="sec-title">' + title + '（' + items.length + '件）</p>' + (note ? '<div class="note">' + note + '</div>' : '') + '<div class="card list">' + (items.map((x) => row(x[0], x[1])).join('') || '<div class="empty">ありません</div>') + '</div>';
+  const pa = D.productsAll.filter((p) => truthy(p['アーカイブ']) && !truthy(p['削除済み'])).map((p) => ['prod', p]);
+  const ma = D.materialsAll.filter((m) => truthy(m['アーカイブ']) && !truthy(m['削除済み'])).map((m) => ['mat', m]);
+  const del = D.productsAll.filter((p) => truthy(p['削除済み'])).map((p) => ['prod', p]).concat(D.materialsAll.filter((m) => truthy(m['削除済み'])).map((m) => ['mat', m]));
+  return top('アーカイブ・削除済み', { back: true }) + '<main class="view" style="gap:12px">' +
+    '<div class="note">ここにある商品と資材は、マスタの一覧、受注や発注の選択肢、在庫の一覧に出ません。過去の受注や在庫の記録には、名前がそのまま表示されます。「一覧に戻す」で元に戻せます。</div>' +
+    sec('アーカイブした商品', '', pa) + sec('アーカイブした資材', '', ma) +
+    sec('削除済み', '取引の記録があるため、削除したときに行を残したものです。', del) + '</main>';
+}
 /* ---------- 削除の確認（取引の記録がある商品と資材） ---------- */
 function prodRefs(id) {
   const orders = new Set(D.lines.filter((l) => l['商品'] === id).map((l) => l['受注ID']));
@@ -1476,7 +1505,7 @@ function viewMaterialForm(id) {
   const m = id === 'new' ? { '単位': '枚' } : (D.matMap[id] || {});
   const sups = D.suppliers.slice().sort((a, b) => (a['仕入先名'] || '').localeCompare(b['仕入先名'] || '', 'ja'));
   const ps = D.boms.filter((b) => b['種類'] === '資材' && b['部品'] === id).map((b) => D.pMap[b['商品']]).filter(Boolean);
-  return top(id === 'new' ? '資材を追加' : '資材を編集', { back: true }) + '<main class="view" style="gap:12px"><section class="card pad form" id="matform">' +
+  return top(id === 'new' ? '資材を追加' : '資材を編集', { back: true }) + '<main class="view" style="gap:12px">' + archBanner(m) + '<section class="card pad form" id="matform">' +
     '<label>資材名<input data-f="資材名" value="' + esc(m['資材名']) + '" placeholder="例：Mood Tea Breeze is Nice 箱"></label>' +
     '<div class="two"><label>単価（円、税抜）<input data-f="単価" type="number" step="any" inputmode="decimal" value="' + esc(m['単価']) + '"></label><label>単位<select data-f="単位">' + ['枚', '個', '袋', '箱', '本', '巻', 'm', 'g'].concat(m['単位'] && ['枚', '個', '袋', '箱', '本', '巻', 'm', 'g'].indexOf(m['単位']) < 0 ? [m['単位']] : []).map((x) => '<option' + (x === m['単位'] ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label></div>' +
     '<label>仕入先（任意）<select data-f="仕入先"><option value="">未設定</option>' + sups.map((x) => '<option value="' + esc(x['仕入先ID']) + '"' + (x['仕入先ID'] === m['仕入先'] ? ' selected' : '') + '>' + esc(supLabel(x)) + '</option>').join('') + '</select></label>' +
@@ -1484,7 +1513,7 @@ function viewMaterialForm(id) {
     '<div class="note">単価を変えても、使っている商品の原価は自動では変わりません。商品マスタで商品を開いて保存し直すと、新しい単価で計算し直します。</div>' +
     '<button class="btn primary" data-act="savemat" data-id="' + esc(id) + '">保存する</button>' +
     (id !== 'new' ? '<p class="sec-title">この資材を使う商品（' + ps.length + '件）</p><div class="card list">' + (ps.map((p) => '<a class="row" href="#/product-edit/' + encodeURIComponent(p['商品ID']) + '"><span class="c" style="color:var(--ink)">' + esc(p['商品名']) + '</span><span class="note" style="flex:none">原価 ' + yen(costOf(p)) + '</span></a>').join('') || '<div class="empty">まだありません</div>') + '</div>' +
-      '<button class="btn danger" data-act="delmat" data-id="' + esc(id) + '">この資材を削除</button><div id="delbox_slot"></div>' : '') + '</main>';
+      archBtn('mat', id, m) + '<button class="btn danger" data-act="delmat" data-id="' + esc(id) + '">この資材を削除</button><div id="delbox_slot"></div>' : '') + '</main>';
 }
 function viewSuppliers() {
   const val2 = {}; D.stock.forEach((g) => { const k = g.p['仕入先'] || ''; val2[k] = (val2[k] || 0) + g.value; });
@@ -1579,6 +1608,14 @@ document.addEventListener('click', async (ev) => {
     case 'delcust': if (confirm('この取引先を削除しますか。元に戻せません')) { if (await write('deleteCustomer', { id }, '取引先を削除しました')) go('#/sales'); } break;
     case 'delproj': if (confirm('このプロジェクトを削除しますか。元に戻せません')) { if (await write('deleteProject', { id }, '削除しました')) { ui.salesTab = 'p'; go('#/sales'); } } break;
     case 'delprod': { const refs = prodRefs(id); if (refs.length) { showDelBox('prod', id, refs); break; } if (confirm('この商品を削除しますか。元に戻せません')) { if (await write('deleteProduct', { id }, '削除しました')) go('#/products'); } break; }
+    case 'arch': {
+      const k = el.dataset.kind; const x = k === 'prod' ? D.pMap[id] : D.matMap[id];
+      const st = k === 'prod' ? r3(D.stock.filter((g) => g.pid === id).reduce((a, g) => a + g.qty, 0)) : 0;
+      if (!confirm('「' + ((x || {})[k === 'prod' ? '商品名' : '資材名'] || '') + '」をアーカイブします。\n\n' + (k === 'prod' ? '商品マスタ、受注や発注の選択肢、在庫の一覧から外れます。' : '資材マスタと原価の内訳の選択肢から外れます。すでに使っている商品の原価は変わりません。') + (st ? '\n在庫が ' + qtyFmt(st) + ((x || {})['単位'] || '') + ' 残っています。在庫金額からも外れます。' : '') + '\nマスタの「アーカイブ・削除済み」からいつでも戻せます。')) break;
+      if (await write('setArchive', { kind: k, id, archive: true }, 'アーカイブしました')) go(k === 'prod' ? '#/products' : '#/materials');
+      break;
+    }
+    case 'unarch': { const k = el.dataset.kind; if (await write('setArchive', { kind: k, id, archive: false }, '一覧に戻しました')) render(); break; }
     case 'delforce': { const k = el.dataset.kind; if (!document.getElementById('del_ok').checked) break; if (await write(k === 'prod' ? 'deleteProduct' : 'deleteMaterial', { id, force: true }, '削除しました')) go(k === 'prod' ? '#/products' : '#/materials'); break; }
     case 'p2m': {
       const pr = D.pMap[id] || {}; const own = (D.bomBy[id] || []).length; const recs = prodRefs(id).filter((r) => !/^原価の内訳/.test(r));

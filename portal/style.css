@@ -358,3 +358,4 @@ a.kpi[href]:hover{box-shadow:0 0 0 2px var(--green-ll) inset}
 .line-item{align-items:start}
 .line-item .x{margin-top:18px}
 .l_unit:empty{display:none}
+.banner-amber{font-size:13px;color:var(--amber);background:var(--amber-ll);padding:10px 12px;border-radius:8px}
