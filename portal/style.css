@@ -136,6 +136,8 @@ nav.tabs{display:flex;border-top:1px solid var(--line2);background:#fff;padding:
 nav.tabs a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 0;text-decoration:none;color:var(--muted2);font-size:10px}
 nav.tabs a.on{color:var(--green);font-weight:700}
 nav.tabs svg{width:22px;height:22px}
+nav.tabs span{white-space:nowrap}
+nav.tabs .lg{display:none}
 
 .login{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center}
 .login h1{margin:0;font-size:22px;color:var(--green)}
@@ -299,6 +301,8 @@ a.kpi[href]:hover{box-shadow:0 0 0 2px var(--green-ll) inset}
   nav.tabs a.on{background:var(--green-l);color:var(--green-d)}
   nav.tabs a:hover{background:#F1F0EA}
   nav.tabs svg{width:20px;height:20px}
+  nav.tabs .lg{display:inline}
+  nav.tabs .sm{display:none}
   main.view>*{width:100%;max-width:760px;margin-left:auto;margin-right:auto}
   main.view.wide>*{max-width:1320px}
   main.view.wide>.narrow-btn{max-width:320px;margin-left:0}

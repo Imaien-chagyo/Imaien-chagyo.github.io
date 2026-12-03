@@ -46,6 +46,7 @@ const ICON = {
   sales: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
   orders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M9 10h6M9 14h6M9 18h4"/></svg>',
   stock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>',
+  master: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>',
   input: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>',
   reload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>'
@@ -283,13 +284,14 @@ function tabOf(p) {
   const k = p[0] || '';
   if (/^(order|orders|new-order|po|new-po)$/.test(k)) return 'orders';
   if (/^(sales|customer|customer-edit|project|project-edit)$/.test(k)) return 'sales';
-  if (/^(stock|stock-item|stock-op|stocktake|products|product-edit|suppliers|supplier-edit|materials|material-edit)$/.test(k)) return 'stock';
+  if (/^(stock|stock-item|stock-op|stocktake)$/.test(k)) return 'stock';
+  if (/^(masters|products|product-edit|suppliers|supplier-edit|materials|material-edit)$/.test(k)) return 'master';
   if (/^(input|task|task-edit)$/.test(k)) return 'input';
   return 'dash';
 }
 function nav(active) {
-  const t = [['dash', '#/', 'ダッシュボード'], ['sales', '#/sales', '営業'], ['orders', '#/orders', '受発注'], ['stock', '#/stock', '在庫'], ['input', '#/input', '入力']];
-  return '<nav class="tabs"><div class="brand">今井園ポータル</div>' + t.map((x) => '<a href="' + x[1] + '" class="' + (x[0] === active ? 'on' : '') + '">' + ICON[x[0]] + '<span>' + x[2] + '</span></a>').join('') + '</nav>';
+  const t = [['dash', '#/', 'ダッシュボード'], ['sales', '#/sales', '営業'], ['orders', '#/orders', '受発注'], ['stock', '#/stock', '在庫'], ['master', '#/masters', 'マスタ'], ['input', '#/input', '入力']];
+  return '<nav class="tabs"><div class="brand">今井園ポータル</div>' + t.map((x) => '<a href="' + x[1] + '" class="' + (x[0] === active ? 'on' : '') + '">' + ICON[x[0]] + (x[0] === 'dash' ? '<span class="lg">' + x[2] + '</span><span class="sm">ホーム</span>' : '<span>' + x[2] + '</span>') + '</a>').join('') + '</nav>';
 }
 function top(title, opt) {
   opt = opt || {};
@@ -319,6 +321,7 @@ function render() {
     case 'stock-item': html = viewStockItem(decodeURIComponent(p[1] || '')); break;
     case 'stock-op': html = viewStockOp(p[1] || 'in', r.q); break;
     case 'stocktake': html = viewStocktake(r.q.get('l') || CONFIG.LOCATIONS[0]); break;
+    case 'masters': html = viewMasters(); break;
     case 'products': html = viewProducts(); break;
     case 'product-edit': html = viewProductForm(decodeURIComponent(p[1] || 'new')); break;
     case 'suppliers': html = viewSuppliers(); break;
@@ -1211,7 +1214,16 @@ function viewStock() {
     '<div class="toolbar"><input class="search" type="search" placeholder="商品名・仕入先で検索" value="' + esc(ui.stockQ) + '" data-input="stockQ">' +
     '<div class="seg light"><button class="' + (ui.stockGroup === 'list' ? 'on' : '') + '" data-act="sgroup" data-v="list">一覧</button><button class="' + (ui.stockGroup === 'sup' ? 'on' : '') + '" data-act="sgroup" data-v="sup">仕入先ごと</button></div></div>' +
     '<div id="slist" style="display:flex;flex-direction:column;gap:12px">' + stockListHtml() + '</div>' +
-    '<div class="btns narrow-btn"><a class="btn ghost" href="#/products">商品マスタ（' + D.products.length + '件）</a><a class="btn ghost" href="#/suppliers">仕入先マスタ（' + D.suppliers.length + '件）</a><a class="btn ghost" href="#/materials">資材マスタ（' + D.materials.length + '件）</a></div></main>';
+    '</main>';
+}
+function viewMasters() {
+  const cnt = (c) => D.products.filter((p) => saleCat(p) === c).length;
+  const row = (href, name, sub, n) => '<a class="row" href="' + href + '"><span class="c" style="color:var(--ink);font-weight:500">' + name + '<span class="note" style="display:block;font-weight:400">' + sub + '</span></span><span style="flex:none;color:var(--muted)">' + n + '件 ›</span></a>';
+  return top('マスタ', { sub: '商品・仕入先・資材の登録' }) + '<main class="view" style="gap:12px"><div class="card list">' +
+    row('#/products', '商品マスタ', '販売する商品、卸売と小売の価格、ロット価格、原価の内訳（卸売 ' + cnt('卸売') + '件・小売 ' + cnt('小売') + '件）', D.products.length) +
+    row('#/suppliers', '仕入先マスタ', '問屋と産地、連絡先、支払条件', D.suppliers.length) +
+    row('#/materials', '資材マスタ', '箱、袋、シールなど、原価の内訳に使う資材と単価', D.materials.length) +
+    '</div></main>';
 }
 function viewStockItem(pid) {
   const p = D.pMap[pid];
