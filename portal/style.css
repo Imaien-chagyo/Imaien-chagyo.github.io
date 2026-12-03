@@ -343,3 +343,14 @@ a.kpi[href]:hover{box-shadow:0 0 0 2px var(--green-ll) inset}
 .pjpast{border-top:1px solid var(--line);padding:8px 0}
 .pjpast summary{cursor:pointer;font-size:13px}
 .pjpast .memo{padding:8px 0 0}
+/* ロット価格（第10版） */
+.tier-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 32px;gap:8px;align-items:end;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.tier-row>*{min-width:0}
+.tier-row label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px}
+.tier-row .t_memo{grid-column:1/4}
+.tier-row .t_sub{grid-column:1/5;color:var(--ink2)}
+.tier-row .x{border:0;background:none;color:var(--muted);font-size:20px;cursor:pointer;height:44px}
+.l_unit{font-size:11px;color:var(--green);font-weight:500}
+.line-item{align-items:start}
+.line-item .x{margin-top:18px}
+.l_unit:empty{display:none}
