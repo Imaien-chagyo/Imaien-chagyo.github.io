@@ -1882,8 +1882,11 @@ function buildPriceActs(d) {
   });
 }
 /** 改定で原価が変わる商品と、粗利率の変化（1単位あたりで計算し、表示は商品の数量あたり） */
+function pcCurrent(x) { const t = pcTarget(x); if (!t) return null; const v = x['種類'] === '資材' ? t['単価'] : t['仕入単価']; return v === '' || v == null || isNaN(parseFloat(v)) ? null : num(v); }
 function pcImpact(x) {
-  const diff = x.newV - x.oldV; const out = [];
+  // 適用前は「今の仕入単価 → 改定後の単価」、適用後は通知書の「改定前 → 改定後」で差を出す
+  const cur = pcCurrent(x);
+  const diff = x.applied || cur == null ? x.newV - x.oldV : x.newV - cur; const out = [];
   const add = (q, dUnit) => {
     const cost = costOf(q); if (cost == null && !dUnit) return;
     const n = basisN(q); const before = x.applied ? (cost || 0) - dUnit : (cost || 0); const after = before + dUnit;
@@ -1932,6 +1935,7 @@ function viewPrice(id) {
     '<div><span>登録</span><span>' + ymd(x['登録日']) + '</span></div></section>' +
     (x['通知書ID'] ? '<button class="btn ghost" data-act="pcfile" data-id="' + esc(x['通知書ID']) + '">通知書を開く（' + esc(x['通知書名'] || '') + '）</button>' : '') +
     (x['メモ'] ? '<section class="card memo">' + esc(x['メモ']) + '</section>' : '') +
+    (!x.applied && pcCurrent(x) != null && Math.abs(pcCurrent(x) - x.oldV) > 0.001 ? '<div class="warnbox">商品マスタの今の仕入単価は ' + yenP(pcCurrent(x) * n) + '/' + esc(u) + ' で、通知書の改定前の単価（' + yenP(x.oldV * n) + '）と違います。' + md(x['適用開始日']) + 'には ' + yenP(x.newV * n) + ' に切り替わります。今の単価が古い場合は、商品マスタで直してください。</div>' : '') +
     '<p class="sec-title">原価と粗利への影響</p>' + pcImpactHtml(x) +
     '<div class="note">販売単価は商品マスタの卸売の単価（なければ小売の単価）です。ロット価格は含めていません。</div>' +
     '<p class="sec-title">対応</p><section class="card pad form">' +
