@@ -365,3 +365,9 @@ a.kpi[href]:hover{box-shadow:0 0 0 2px var(--green-ll) inset}
 /* チェックボックスは標準の見た目に戻す（.form input の appearance:none でチェックが見えなかった） */
 .form input[type=checkbox],.form .check input[type=checkbox]{-webkit-appearance:checkbox;appearance:auto;accent-color:var(--green);width:20px;height:20px;min-height:0;padding:0;margin:0;border:0;border-radius:4px;background:none;flex:none;cursor:pointer}
 .form .check{cursor:pointer}
+
+/* 経費（領収書）と仕入価格の改定 */
+.rcpt{display:block;max-width:100%;max-height:360px;margin:0 auto;object-fit:contain;border-radius:8px;background:var(--bg)}
+.form input.auto,.form select.auto{background:var(--green-l);border-color:var(--green-ll)}
+.tbl.impact td:first-child{min-width:8.5em}
+.tbl.impact th{cursor:default}

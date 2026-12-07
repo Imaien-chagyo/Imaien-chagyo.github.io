@@ -153,10 +153,13 @@ function setData(raw, silent) {
   D = d;
   buildStock(d);
   buildPurchases(d);
+  buildExpenses(d);
+  buildPriceChanges(d);
   d.materials = d.materials || []; d.boms = d.boms || []; d.matMap = {}; d.materials.forEach((m) => { d.matMap[m['資材ID']] = m; }); d.materialsAll = d.materials; d.materials = d.materials.filter((m) => !hiddenItem(m));
   d.bomBy = {}; d.boms.forEach((b) => { (d.bomBy[b['商品']] = d.bomBy[b['商品']] || []).push(b); });
   d.priceTiers = d.priceTiers || []; d.tiersBy = {}; d.priceTiers.forEach((t) => { (d.tiersBy[t['商品']] = d.tiersBy[t['商品']] || []).push(t); });
   Object.keys(d.tiersBy).forEach((k) => d.tiersBy[k].sort((a, b) => num(a['最小数量']) - num(b['最小数量'])));
+  buildPriceActs(d);
   if (!silent) render();
 }
 /* 発注：発注、入荷、支払 */
@@ -290,8 +293,8 @@ function tabOf(p) {
   if (/^(order|orders|new-order|po|new-po)$/.test(k)) return 'orders';
   if (/^(sales|customer|customer-edit|project|project-edit)$/.test(k)) return 'sales';
   if (/^(stock|stock-item|stock-op|stocktake)$/.test(k)) return 'stock';
-  if (/^(masters|archive|products|product-edit|suppliers|supplier-edit|materials|material-edit)$/.test(k)) return 'master';
-  if (/^(input|task|task-edit)$/.test(k)) return 'input';
+  if (/^(masters|archive|products|product-edit|suppliers|supplier-edit|materials|material-edit|prices|price|price-edit)$/.test(k)) return 'master';
+  if (/^(input|task|task-edit|expenses|expense)$/.test(k)) return 'input';
   return 'dash';
 }
 function nav(active) {
@@ -335,6 +338,11 @@ function render() {
     case 'material-edit': html = viewMaterialForm(decodeURIComponent(p[1] || 'new')); break;
     case 'supplier-edit': html = viewSupplierForm(decodeURIComponent(p[1] || 'new')); break;
     case 'input': html = viewInput(); break;
+    case 'expenses': html = viewExpenses(r.q); break;
+    case 'expense': html = viewExpenseForm(decodeURIComponent(p[1] || 'new')); break;
+    case 'prices': html = viewPrices(); break;
+    case 'price': html = viewPrice(decodeURIComponent(p[1] || '')); break;
+    case 'price-edit': html = viewPriceForm(decodeURIComponent(p[1] || 'new'), r.q); break;
     case 'task': html = viewTask(decodeURIComponent(p[1] || '')); break;
     case 'task-edit': html = viewTaskForm(); break;
     default: html = viewDash();
@@ -345,6 +353,8 @@ function render() {
   if (p[0] === 'product-edit') updBom();
   if (p[0] === 'project-edit') updPjForm();
   if (p[0] === 'stock-op') updStockOp();
+  if (p[0] === 'expense') updExpForm();
+  if (p[0] === 'price-edit') updPriceForm('init');
 }
 
 /* ================= ダッシュボード ================= */
@@ -424,7 +434,7 @@ function viewDashPC() {
   const later = ship.filter((o) => o['出荷予定日'] > nextSunday).length;
   const shipCard = '<section style="display:flex;flex-direction:column;gap:8px"><div class="h2row"><p class="sec-title">出荷の予定</p><span class="note">出荷待ち ' + ship.length + '件' + (later ? '（再来週以降 ' + later + '件）' : '') + '</span></div><div class="card list">' + (shipRows || '<div class="empty">今週と来週に出荷する受注はありません</div>') + '</div></section>';
 
-  const acts = D.actions.concat(D.stockActs || [], D.poActs || []).sort((a, b) => (a['期日'] || '9').localeCompare(b['期日'] || '9'));
+  const acts = D.actions.concat(D.stockActs || [], D.poActs || [], D.priceActs || [], D.expActs || []).sort((a, b) => (a['期日'] || '9').localeCompare(b['期日'] || '9'));
   const showN = ui.showAllActions ? acts.length : Math.min(acts.length, 10);
   const actRows = acts.slice(0, showN).map((a) => {
     const dd = a.label ? { cls: a.cls, label: a.label, over: a.over } : due(a['期日']);
@@ -462,7 +472,7 @@ function viewDash() {
   const so = sum(over), sn = sum(notyet);
   const payBar = (so + sn) > 0 ? '<div class="pay-bar">' + (so ? '<div style="flex:' + so + '"></div>' : '') + (sn ? '<div style="flex:' + sn + '"></div>' : '') + '</div>' : '';
 
-  const acts = D.actions.concat(D.stockActs || [], D.poActs || []).sort((a, b) => (a['期日'] || '9').localeCompare(b['期日'] || '9'));
+  const acts = D.actions.concat(D.stockActs || [], D.poActs || [], D.priceActs || [], D.expActs || []).sort((a, b) => (a['期日'] || '9').localeCompare(b['期日'] || '9'));
   const showN = ui.showAllActions ? acts.length : Math.min(acts.length, 10);
   const actRows = acts.slice(0, showN).map((a) => {
     const dd = a.label ? { cls: a.cls, label: a.label, over: a.over } : due(a['期日']);
@@ -877,7 +887,10 @@ function updPOForm() {
   document.getElementById('po_total').textContent = yen(total);
   const sp = D.products.filter((p) => sid && p['仕入先'] === sid).map((p) => p['商品名']);
   const plan = val('po_plan');
-  document.getElementById('po_info').innerHTML = '<b>登録するとネクストアクションに表示されます</b><span>入荷確認　期日 ' + (plan ? md(plan) : '—') + '</span>' + (sid ? '<span class="note">この仕入先の商品：' + (sp.length ? esc(sp.join('、')) : '商品マスタで未設定') + '</span>' : '');
+  const sup = sid ? D.supMap[sid] : null; const lim = sup ? num(sup['送料無料の下限']) : 0;
+  const ship = lim ? (total >= lim ? '<span>税抜 ' + yen(lim) + ' 以上のため、送料は無料の条件を満たしています。</span>' : '<span style="color:var(--amber);font-weight:700">あと ' + yen(lim - total) + ' で送料無料です（税抜 ' + yen(lim) + ' 以上）。</span>') : (sup && sup['送料条件'] ? '<span>送料：' + esc(sup['送料条件']) + '</span>' : '');
+  const soon = sid ? D.priceChanges.filter((c) => c['仕入先'] === sid && c.future).map((c) => '<span style="color:var(--amber);font-weight:700">' + md(c['適用開始日']) + '以降の' + esc(String(c['判定基準'] || '発注日').replace(/日$/, '')) + '分から、' + esc(pcTitle(c)) + ' が ' + yenP(c.oldV * pcBasis(c)) + ' → ' + yenP(c.newV * pcBasis(c)) + '/' + esc(pcUnitLabel(c)) + ' に変わります。</span>').join('') : '';
+  document.getElementById('po_info').innerHTML = '<b>登録するとネクストアクションに表示されます</b><span>入荷確認　期日 ' + (plan ? md(plan) : '—') + '</span>' + ship + soon + (sid ? '<span class="note">この仕入先の商品：' + (sp.length ? esc(sp.join('、')) : '商品マスタで未設定') + '</span>' : '');
 }
 async function createPO() {
   const lines = [...document.querySelectorAll('#po_lines .po-line')].map((el) => ({ productId: el.querySelector('.pl_p').value, qty: el.querySelector('.pl_q').value, price: el.querySelector('.pl_u').value }));
@@ -993,8 +1006,9 @@ const yenD = (n) => (n > 0 ? '+' : n < 0 ? '−' : '±') + yen(Math.abs(n));
 const has = (v) => v !== '' && v != null;
 function pjLines(id) { return D.pjLines[id] || []; }
 function pjCalc(x) {
-  const income = num(x['収入']), cost = num(x['費用']);
-  const r = { income, cost, result: income - cost, budget: num(x['予算']), salesPlan: num(x['売上計画']) };
+  const ex = (D.expByPj && D.expByPj[x['プロジェクトID']]) || { sum: 0, list: [] };
+  const income = num(x['収入']), cost = num(x['費用']) + ex.sum;
+  const r = { income, cost, expSum: ex.sum, expList: ex.list, result: income - cost, budget: num(x['予算']), salesPlan: num(x['売上計画']) };
   r.hasPlan = has(x['売上計画']) && has(x['予算']);
   r.planResult = r.hasPlan ? r.salesPlan - r.budget : null;
   r.diff = r.hasPlan ? r.result - r.planResult : null;
@@ -1067,6 +1081,7 @@ function viewProject(id) {
     plan +
     (lines.length ? '<div class="pjcols">' + '<div class="pjcol">' + pjBreakdown(id, '収入', c.income) + '</div><div class="pjcol">' + pjBreakdown(id, '費用', c.cost) + '</div></div>'
       : '<div class="note">収支の明細はまだありません。編集画面で、収入と費用を費目ごとに追加できます。</div>') +
+    (c.expList.length ? '<p class="sec-title">経費（領収書）から加えた費用　' + yen(c.expSum) + '</p><div class="card list">' + c.expList.map(expRow).join('') + '</div>' : '') +
     (x['振り返り'] ? '<p class="sec-title">振り返り</p><section class="card memo">' + esc(x['振り返り']) + '</section>' : '') +
     (x['資料URL'] ? '<a class="btn ghost" href="' + esc(x['資料URL']) + '" target="_blank" rel="noopener">資料を開く</a>' : '') +
     (x['メモ'] ? '<p class="sec-title">メモ</p><section class="card memo">' + esc(x['メモ']) + '</section>' : '') +
@@ -1091,7 +1106,8 @@ function updPjForm() {
   [ii, ci].forEach((e) => { if (e) e.disabled = rows.length > 0; });
   if (rows.length) { ii.value = inc; ci.value = cost; }
   const ri = num(ii.value), rc = num(ci.value);
-  document.getElementById('pj_sum').innerHTML = '<span class="note">' + (rows.length ? '明細の合計' : '手入力の値') + '：収入 ' + yen(ri) + '・費用 ' + yen(rc) + '</span><b style="color:var(--' + (ri - rc < 0 ? 'red' : 'green') + ')">収支 ' + yenS(ri - rc) + '</b>';
+  const pid = (location.hash.split('/')[2] || '').split('?')[0]; const ex = D.expByPj && D.expByPj[decodeURIComponent(pid)]; const es = ex ? ex.sum : 0;
+  document.getElementById('pj_sum').innerHTML = '<span class="note">' + (rows.length ? '明細の合計' : '手入力の値') + '：収入 ' + yen(ri) + '・費用 ' + yen(rc) + (es ? '（このほか経費の領収書から ' + yen(es) + ' が費用に加わります）' : '') + '</span><b style="color:var(--' + (ri - rc - es < 0 ? 'red' : 'green') + ')">収支 ' + yenS(ri - rc - es) + '</b>';
 }
 function viewProjectForm(id) {
   const x = id === 'new' ? { '状態': '進行中' } : (D.pjMap[id] || {});
@@ -1225,10 +1241,11 @@ function viewStock() {
 function viewMasters() {
   const cnt = (c) => D.products.filter((p) => saleCat(p) === c).length;
   const row = (href, name, sub, n) => '<a class="row" href="' + href + '"><span class="c" style="color:var(--ink);font-weight:500">' + name + '<span class="note" style="display:block;font-weight:400">' + sub + '</span></span><span style="flex:none;color:var(--muted)">' + n + '件 ›</span></a>';
-  return top('マスタ', { sub: '商品・仕入先・資材の登録' }) + '<main class="view" style="gap:12px"><div class="card list">' +
+  return top('マスタ', { sub: '商品・仕入先・資材・仕入価格の登録' }) + '<main class="view" style="gap:12px"><div class="card list">' +
     row('#/products', '商品マスタ', '販売する商品、卸売と小売の価格、ロット価格、原価の内訳（卸売 ' + cnt('卸売') + '件・小売 ' + cnt('小売') + '件）', D.products.length) +
     row('#/suppliers', '仕入先マスタ', '問屋と産地、連絡先、支払条件', D.suppliers.length) +
     row('#/materials', '資材マスタ', '箱、袋、シールなど、原価の内訳に使う資材と単価', D.materials.length) +
+    row('#/prices', '仕入価格の改定', '仕入先からの値上げや値下げの記録。適用開始日に仕入単価を自動で切り替え（これから適用 ' + D.priceChanges.filter((x) => !x.applied).length + '件）', D.priceChanges.length) +
     '</div><a class="note" href="#/archive" style="align-self:flex-end;color:var(--muted)">アーカイブ・削除済み（' + (D.productsAll.filter(hiddenItem).length + D.materialsAll.filter(hiddenItem).length) + '件）›</a></main>';
 }
 function viewStockItem(pid) {
@@ -1362,6 +1379,7 @@ function viewProductForm(id) {
     '<label class="check"><input type="checkbox" data-f="販売中"' + (truthy(p['販売中']) ? ' checked' : '') + '>販売中</label>' +
     '<label class="check"><input type="checkbox" data-f="在庫管理"' + (id === 'new' || isStockItem(p) ? ' checked' : '') + '>在庫を管理する（サービスや配送料は外す）</label></section>' +
     tierSection(id, p) + bomSection(id) +
+    (id !== 'new' ? pcListFor((c) => c['種類'] !== '資材' && c['対象'] === id, '仕入価格の改定') + '<a class="note" href="#/price-edit/new?p=' + encodeURIComponent(id) + '" style="align-self:flex-start">＋ この商品の仕入価格の改定を登録</a>' : '') +
     '<div class="note">輸出（海外の取引先）の請求書は免税になるため、税率の設定は国内の請求書だけに使います。</div><button class="btn primary" data-act="saveprod" data-id="' + esc(id) + '">保存する</button>' +
     (id !== 'new' ? archBtn('prod', id, p) + '<button class="btn ghost" data-act="p2m" data-id="' + esc(id) + '">資材マスタに移す</button><button class="btn danger" data-act="delprod" data-id="' + esc(id) + '">この商品を削除</button><div id="delbox_slot"></div>' : '') + '</main>';
 }
@@ -1530,7 +1548,8 @@ function viewSupplierForm(id) {
   const ps = D.products.filter((p) => p['仕入先'] === id);
   return top(id === 'new' ? '仕入先を追加' : '仕入先を編集', { back: true }) + '<main class="view" style="gap:12px"><section class="card pad form" id="supform"><div class="two">' + f('仕入先名', '仕入先名（例：八万寿茶園）') + f('産地', '産地（例：屋久島）') + '</div>' + f('担当者名', '担当者') +
     '<div class="two">' + f('電話', '電話', 'tel') + f('メール', 'メール', 'email') + '</div>' + f('住所', '住所') + f('支払条件', '支払条件（例：月末締め翌月末払い）') +
-    '<label>メモ<textarea data-f="メモ">' + esc(x['メモ']) + '</textarea></label></section><button class="btn primary" data-act="savesup" data-id="' + esc(id) + '">保存する</button>' + (id !== 'new' ? '<button class="btn" data-act="open" data-href="#/new-po?s=' + encodeURIComponent(id) + '">この仕入先に発注する</button>' : '') +
+    '<div class="two">' + f('送料条件', '送料の条件（例：税抜3万円以上で無料）') + f('送料無料の下限', '送料無料になる注文額（税抜、円）', 'number') + '</div><div class="note">送料無料になる注文額を入れると、発注の画面であと何円で無料になるかを表示します。</div>' +
+    '<label>メモ<textarea data-f="メモ">' + esc(x['メモ']) + '</textarea></label></section><button class="btn primary" data-act="savesup" data-id="' + esc(id) + '">保存する</button>' + (id !== 'new' ? '<button class="btn" data-act="open" data-href="#/new-po?s=' + encodeURIComponent(id) + '">この仕入先に発注する</button><button class="btn ghost" data-act="open" data-href="#/price-edit/new?s=' + encodeURIComponent(id) + '">この仕入先の価格改定を登録</button>' + pcListFor((c) => c['仕入先'] === id, '価格改定の記録') : '') +
     (id !== 'new' ? '<p class="sec-title">この仕入先の商品（' + ps.length + '件）</p><div class="card list">' + (ps.map((p) => '<a class="row" href="#/product-edit/' + encodeURIComponent(p['商品ID']) + '"><span class="c" style="color:var(--ink)">' + esc(p['商品名']) + '</span><span class="note" style="flex:none">' + (costOf(p) != null ? '仕入 ' + yen(costOf(p)) : '仕入単価未設定') + '</span></a>').join('') || '<div class="empty">まだありません</div>') + '</div>' +
       (ps.length ? '<div class="note">商品がある仕入先は削除できません。</div>' : '<button class="btn danger" data-act="delsup" data-id="' + esc(id) + '">この仕入先を削除</button>') : '') + '</main>';
 }
@@ -1550,6 +1569,9 @@ function viewInput() {
     '<button class="tile" data-act="open" data-href="#/new-po">発注を登録</button>' +
     '<button class="tile" data-act="gopo" data-chip="ordered">入荷を記録<small>入荷待ち ' + D.purchases.filter((x) => x.status === 'ordered').length + '件</small></button>' +
     '<button class="tile" data-act="gopo" data-chip="unpaid">支払を記録<small>支払待ち ' + D.purchases.filter((x) => x.status === 'unpaid').length + '件</small></button></div></section>' +
+    '<section style="display:flex;flex-direction:column;gap:8px"><p class="note" style="margin:0">経費</p><div class="tiles">' +
+    '<button class="tile primary" data-act="newexp">領収書を登録<small>撮影すると自動で読み取り</small></button>' +
+    '<button class="tile" data-act="open" data-href="#/expenses">経費の一覧<small>' + D.expenses.length + '件' + (D.expenses.filter((x) => x.unsettled).length ? '・立替の未精算 ' + D.expenses.filter((x) => x.unsettled).length + '件' : '') + '</small></button></div></section>' +
     '<section style="display:flex;flex-direction:column;gap:8px"><p class="note" style="margin:0">営業</p><div class="tiles">' +
     '<button class="tile" data-act="open" data-href="#/customer-edit/new?phase=' + encodeURIComponent('パイプライン') + '">リードを追加<small>営業先の候補</small></button>' +
     '<button class="tile" data-act="open" data-href="#/project-edit/new">プロジェクトを追加<small>進行中 ' + D.projects.filter((x) => (x['状態'] || '進行中') === '進行中').length + '件</small></button></div></section>' +
@@ -1557,7 +1579,7 @@ function viewInput() {
     '<button class="tile" data-act="open" data-href="#/stock-op/in">入庫</button><button class="tile" data-act="open" data-href="#/stock-op/out">出庫</button>' +
     '<button class="tile" data-act="open" data-href="#/stock-op/move">在庫移動</button><button class="tile" data-act="open" data-href="#/stocktake">棚卸</button></div></section>' +
     '<section style="display:flex;flex-direction:column;gap:8px"><p class="note" style="margin:0">マスタ</p><div class="tiles">' +
-    '<button class="tile" data-act="open" data-href="#/customer-edit/new">取引先を追加</button><button class="tile" data-act="open" data-href="#/product-edit/new">商品を追加</button><button class="tile" data-act="open" data-href="#/supplier-edit/new">仕入先を追加</button><button class="tile" data-act="open" data-href="#/suppliers">仕入先マスタ</button><button class="tile" data-act="open" data-href="#/materials">資材マスタ</button></div></section>' +
+    '<button class="tile" data-act="open" data-href="#/customer-edit/new">取引先を追加</button><button class="tile" data-act="open" data-href="#/product-edit/new">商品を追加</button><button class="tile" data-act="open" data-href="#/supplier-edit/new">仕入先を追加</button><button class="tile" data-act="open" data-href="#/suppliers">仕入先マスタ</button><button class="tile" data-act="open" data-href="#/materials">資材マスタ</button><button class="tile" data-act="open" data-href="#/price-edit/new">仕入価格の改定を登録</button></div></section>' +
     '<section style="display:flex;flex-direction:column;gap:8px"><p class="note" style="margin:0">その他</p><div class="tiles">' +
     '<button class="tile" data-act="open" data-href="#/task-edit/new">タスクを追加<small>未完了 ' + tasks + '件</small></button></div></section>' +
     '<section style="display:flex;flex-direction:column;gap:8px"><p class="note" style="margin:0">最近の受注</p><div class="card list">' + recent + '</div></section></main>';
@@ -1577,6 +1599,413 @@ function viewTaskForm() {
     '<label>作業<input data-f="作業" placeholder="例：説明会申込"></label><label>案件名<input data-f="案件名" placeholder="例：目黒区補助金"></label>' +
     '<label>期日<input type="date" data-f="期日" value="' + addDays(todayStr(), 1) + '"></label><label>メモ（任意）<textarea data-f="メモ"></textarea></label></section>' +
     '<div class="note">ルールで自動表示されない用事だけを登録します。受注の工程は登録しなくても自動で表示されます。</div><button class="btn primary" data-act="savetask">登録する</button></main>';
+}
+
+/* ---------- 領収書の文字（OCR）から項目を取り出す ---------- */
+const ACCOUNTS = ['荷造運賃', '通信費', '旅費交通費', '会議費', '接待交際費', '消耗品費', '仕入高', '外注費', '広告宣伝費', '支払手数料', '地代家賃', '水道光熱費', '新聞図書費', '研修費', '租税公課', '雑費'];
+const PAY_METHODS = ['個人立替', '法人カード', '現金（会社）', '銀行振込', 'その他'];
+const VENDOR_RULES = [
+  [/佐川急便/, '佐川急便', '荷造運賃'], [/ヤマト運輸|クロネコ/, 'ヤマト運輸', '荷造運賃'], [/日本郵便|郵便局/, '日本郵便', '荷造運賃'], [/西濃運輸|福山通運/, '', '荷造運賃'], [/DHL|FedEx|フェデックス/i, '', '荷造運賃'],
+  [/タクシー|交通[（(]株|自動車[（(]株|日の丸|帝都|国際自動車|メータ運賃|迎車/, '', '旅費交通費'], [/ガソリン|ハイオク|軽油|ENEOS|エネオス|出光|apollo|コスモ石油|昭和シェル/i, '', '旅費交通費'], [/JR|鉄道|乗車券|特急券|高速道路|NEXCO|駐車/, '', '旅費交通費'],
+  [/セブン.?イレブン/, 'セブン-イレブン', '消耗品費'], [/ローソン/, 'ローソン', '消耗品費'], [/ファミリーマート/, 'ファミリーマート', '消耗品費'], [/ドン・?キホーテ/, 'ドン・キホーテ', '消耗品費'], [/ヨドバシ|ビックカメラ|ダイソー|無印良品|東急ハンズ|ハンズ|ロフト|アスクル|モノタロウ/, '', '消耗品費'],
+  [/ご飲食|飲食代|料理|食堂|レストラン|BAR\b|居酒屋|カフェ|珈琲|コーヒー|ドリンク|ワイン/i, '', '会議費'],
+  [/印紙|収入印紙/, '', '租税公課'], [/書店|ブックス|紀伊國屋|丸善/, '', '新聞図書費']
+];
+function zen2han(s) { return String(s || '').replace(/[０-９Ａ-Ｚａ-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[，]/g, ',').replace(/[．]/g, '.').replace(/[￥]/g, '¥').replace(/[：]/g, ':').replace(/[－ー―‐−]/g, (c, i, s2) => (/\d/.test(s2[i - 1] || '') && /\d/.test(s2[i + 1] || '') ? '-' : c)).replace(/％/g, '%').replace(/[（]/g, '(').replace(/[）]/g, ')').replace(/\u3000/g, ' '); }
+function amt(s) { const m = /([0-9]{1,3}(?:[,.][0-9]{3})+|[0-9]+)/.exec(String(s).replace(/\s/g, '')); return m ? Number(m[1].replace(/[,.]/g, '')) : null; }
+function parseReceipt(raw, history, today) {
+  const text = zen2han(raw);
+  const lines = text.replace(/合\s+計/g, '合計').replace(/領\s*収\s*(書|証)/g, '領収$1').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const flat = lines.join('\n');
+  const r = { found: [] };
+  today = today || new Date().toISOString().slice(0, 10);
+  const ty = +today.slice(0, 4);
+  // 日付
+  const cand = [];
+  const push = (y, m, d) => { y = +y; m = +m; d = +d; if (y < 100) y += 2000; if (m < 1 || m > 12 || d < 1 || d > 31) return; const s = y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0'); if (y >= ty - 2 && s <= addDays(today, 1)) cand.push(s); };
+  let m; const reDate = /(20\d{2}|['’`]\s?\d{2})\s*[年\/.\-]\s*(\d{1,2})\s*[月\/.\-]\s*(\d{1,2})/g;
+  while ((m = reDate.exec(flat))) push(m[1].replace(/['’`\s]/g, ''), m[2], m[3]);
+  const reR = /(?:令和|R)\s*(\d{1,2})\s*[年.\/]\s*(\d{1,2})\s*[月.\/]\s*(\d{1,2})/g;
+  while ((m = reR.exec(flat))) push(2018 + +m[1], m[2], m[3]);
+  if (!cand.length) { const reS = /(?:日付|発行日)\s*:?\s*(\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})/g; while ((m = reS.exec(flat))) push(m[1], m[2], m[3]); }
+  if (cand.length) { r.date = cand[0]; r.found.push('日付'); }
+  // 登録番号（T＋13桁。読み取りで数字の間に空白が入ることがある）
+  m = /T\s*[-:]?\s*((?:\d[\s\-]*){13})/.exec(flat.replace(/登録番号\s*:?\s*/g, ''));
+  if (m) { const d = m[1].replace(/\D/g, '').slice(0, 13); if (d.length === 13) { r.regNo = 'T' + d; r.found.push('登録番号'); } }
+  // 合計
+  const totalKey = /(合計金額|ご請求額|領収金額|お買上計|お買上げ|総合計|合計|運賃料金計|お支払い?金額|ご利用金額|金額)/;
+  const skip = /(内消費税|消費税|税額|お預り|お預かり|お釣り|釣銭|対象|小計|値引|ポイント)/;
+  const yenOf = (s) => { const mm = /[¥\\]\s*([0-9][0-9,\.]*)|([0-9][0-9,]*)\s*円/.exec(s.replace(/\s(?=[0-9,])/g, '')); return mm ? amt(mm[1] || mm[2]) : null; };
+  let total = null;
+  for (let i = 0; i < lines.length && total == null; i++) {
+    const l = lines[i];
+    if (!totalKey.test(l) || /上記|但し/.test(l) || skip.test(l.replace(totalKey, ''))) continue;
+    let v = yenOf(l); if (v == null) v = amt(l.replace(totalKey, '').replace(/[^0-9,\.]/g, ' ')) || null;
+    if (v == null && lines[i + 1]) v = yenOf(lines[i + 1]) || (/^[¥\\]?\s*[0-9][0-9,]*\s*(円|-)?\s*(\(税込\))?$/.test(lines[i + 1]) ? amt(lines[i + 1]) : null);
+    if (v) total = v;
+  }
+  if (total == null) { // 「¥」がついた金額のうち最大のもの
+    let mx = 0; lines.forEach((l) => { if (skip.test(l)) return; const v = yenOf(l); if (v && v > mx && v < 10000000) mx = v; }); if (mx) total = mx;
+  }
+  if (total) { r.total = total; r.found.push('合計'); }
+  // 税率ごとの金額と消費税
+  const rateAmt = (rate) => { const re = new RegExp(rate + '\\s*%\\s*(?:対象(?:商品)?|標準)?\\s*[¥\\\\]?\\s*([0-9][0-9,]*)'); const mm = re.exec(flat.replace(/税率\s*/g, '')); return mm ? amt(mm[1]) : null; };
+  const taxRe = /(?:内消費税(?:等)?|消費税(?:等)?|税額|\(税)\s*(?:\d+\s*%\s*(?:対象)?)?\s*[¥\\]?\s*([0-9][0-9,]*)/g;
+  const taxes = []; while ((m = taxRe.exec(flat))) { const v = amt(m[1]); if (v != null && v !== 8 && v !== 10) taxes.push(v); }
+  const has8 = /8\s*%|軽減/.test(flat), has10 = /10\s*%/.test(flat);
+  if (total) {
+    if (has8 && has10) {
+      const a8 = rateAmt(8), a10 = rateAmt(10);
+      if (a8 != null && a10 != null) {
+        // 税抜の金額が書かれている場合は、税込に直して合計と合うほうを使う
+        const inc = a8 + a10 === total, exc = Math.round(a8 * 1.08) + Math.round(a10 * 1.1);
+        r.amt8 = inc ? a8 : Math.floor(a8 * 1.08); r.amt10 = inc ? a10 : total - r.amt8;
+        if (!inc && Math.abs(exc - total) > 3) { r.amt10 = total - a8; r.amt8 = a8; }
+      } else if (a8 != null) { r.amt8 = a8; r.amt10 = total - a8; } else if (a10 != null) { r.amt10 = a10; r.amt8 = total - a10; }
+    } else if (has8 && !has10) r.amt8 = total;
+    else r.amt10 = total;
+    r.amt8 = r.amt8 || 0; r.amt10 = r.amt10 || 0;
+    const t10 = Math.floor(r.amt10 * 10 / 110), t8 = Math.floor(r.amt8 * 8 / 108);
+    // 書かれている消費税が計算と近ければ、書かれている額を使う
+    const near = (calc) => taxes.find((v) => Math.abs(v - calc) <= 1);
+    r.tax10 = r.amt10 ? (near(t10) != null ? near(t10) : t10) : 0;
+    r.tax8 = r.amt8 ? (near(t8) != null ? near(t8) : t8) : 0;
+    r.found.push('税率ごとの金額');
+  }
+  // 送り状番号、品目
+  m = /送り状\s*No\.?\s*:?\s*\n?\s*([0-9]{4}[\s\-]?[0-9]{4}[\s\-]?[0-9]{4})/.exec(flat);
+  if (m) r.item = '送料（送り状 ' + m[1].replace(/\s/g, '-') + '）';
+  else if ((m = /(レギュラー|ハイオク|軽油)[^\n]*?([0-9]+\.[0-9]+)\s*[LＬℓ]/.exec(flat))) r.item = (m[1] === 'レギュラー' ? 'レギュラーガソリン' : m[1]) + ' ' + m[2] + 'L';
+  else if (/ご飲食|飲食代/.test(flat)) r.item = '飲食代';
+  else if (/メータ運賃|迎車|タクシー/.test(flat)) r.item = 'タクシー代';
+  // 支払先と勘定科目：登録番号が過去の経費にあれば、その支払先と勘定科目を使う
+  const prev = r.regNo ? (history || []).filter((x) => x['登録番号'] === r.regNo).sort((a, b) => String(b['日付']).localeCompare(String(a['日付'])))[0] : null;
+  if (prev) { r.vendor = prev['支払先']; r.account = prev['勘定科目']; r.payMethod = prev['支払方法']; if (!r.item && prev['品目'] && !/送り状/.test(prev['品目'])) r.item = prev['品目']; r.fromHistory = true; }
+  const rule = VENDOR_RULES.find((x) => x[0].test(flat));
+  if (!r.account && rule) r.account = rule[2];
+  if (!r.vendor) {
+    const corp = lines.find((l) => /(株式会社|有限会社|合同会社|\(株\)|\(有\)|㈱|㈲|LTD\.?|Inc\.?|Co\.,)/i.test(l) && !/保険|取扱|代理店|引受/.test(l) && l.length <= 40);
+    const shop = lines.find((l) => /(店|営業所|本店|支店)\s*$/.test(l) && l.length <= 30 && !/販売店|代理店/.test(l));
+    let v = '';
+    if (rule && rule[1]) v = rule[1] + (shop && shop.indexOf(rule[1]) < 0 && /店|営業所/.test(shop) ? ' ' + shop : '');
+    else if (corp && shop && corp !== shop) v = corp.replace(/\s+/g, ' ') + ' ' + shop;
+    else v = corp || shop || '';
+    if (!v) v = lines.find((l) => l.length >= 2 && l.length <= 30 && !/(領収|レシート|日付|No\.?|TEL|電話|〒|登録番号|様|但し|上記|合計|^[0-9¥\\\-\s:\/年月日()]+$|[0-9]{2,}-[0-9]{2,})/i.test(l)) || '';
+    r.vendor = v.replace(/\s+/g, ' ').trim();
+  }
+  if (r.vendor) r.found.push('支払先');
+  if (r.account) r.found.push('勘定科目');
+  return r;
+}
+
+/* ================= 経費（領収書） ================= */
+function buildExpenses(d) {
+  d.expenses = d.expenses || []; d.expMap = {}; d.expByPj = {}; d.expActs = [];
+  const eom = (s) => { const a = s.split('-'); const x = new Date(+a[0], +a[1] + 1, 0); return isoDate(x); };
+  const byPerson = {};
+  d.expenses.forEach((x) => {
+    d.expMap[x['経費ID']] = x;
+    x.amount = num(x['合計']);
+    x.unsettled = x['支払方法'] === '個人立替' && !x['精算日'];
+    x.freee = truthy(x['freee登録済み']);
+    if (x['プロジェクト']) { const g = d.expByPj[x['プロジェクト']] || (d.expByPj[x['プロジェクト']] = { sum: 0, list: [] }); g.sum += x.amount; g.list.push(x); }
+    if (x.unsettled && x['日付']) { const k = x['立替者'] || '（立替者未入力）'; const g = byPerson[k] || (byPerson[k] = { n: 0, sum: 0, due: '9' }); g.n++; g.sum += x.amount; const dd = eom(x['日付']); if (dd < g.due) g.due = dd; }
+  });
+  Object.keys(byPerson).forEach((k) => { const g = byPerson[k]; d.expActs.push({ '作業': '立替精算', '案件名': String(k).replace(/@.*$/, '') + ' ' + g.n + '件 ' + yen(g.sum), '期日': g.due, href: '#/expenses?f=unsettled' }); });
+  d.expenses.sort((a, b) => (b['日付'] || '').localeCompare(a['日付'] || '') || (b['登録日'] || '').localeCompare(a['登録日'] || ''));
+}
+const EXP_CHIPS = [['all', 'すべて', () => true], ['unsettled', '立替の未精算', (x) => x.unsettled], ['nofreee', 'freee未登録', (x) => !x.freee]];
+function filteredExpenses() {
+  const chip = EXP_CHIPS.find((c) => c[0] === ui.expChip) || EXP_CHIPS[0];
+  const q = (ui.expQ || '').trim().toLowerCase();
+  return D.expenses.filter(chip[2]).filter((x) => !q || [x['支払先'], x['勘定科目'], x['品目'], x['メモ'], x['登録番号'], x['合計']].join(' ').toLowerCase().indexOf(q) >= 0);
+}
+function expRow(x) {
+  const pj = x['プロジェクト'] && D.pjMap[x['プロジェクト']];
+  return '<a class="row" href="#/expense/' + encodeURIComponent(x['経費ID']) + '"><span class="t" style="flex:none;width:44px">' + md(x['日付']) + '</span><span class="c" style="color:var(--ink)">' + esc(x['支払先'] || '（支払先未入力）') +
+    '<span class="note" style="display:block">' + esc([x['勘定科目'], x['品目'], pj ? pj['プロジェクト名'] : ''].filter(Boolean).join('・')) + '</span></span>' +
+    (x.unsettled ? '<span class="pill amber">未精算</span>' : '') + '<b style="flex:none;font-size:14px">' + yen(x.amount) + '</b></a>';
+}
+function expListHtml() {
+  const list = filteredExpenses();
+  if (!list.length) return '<div class="card"><div class="empty">該当する経費はありません</div></div>';
+  const by = {}; list.forEach((x) => { const k = (x['日付'] || '').slice(0, 7) || '日付なし'; (by[k] = by[k] || []).push(x); });
+  return Object.keys(by).sort().reverse().map((k) => '<div class="h2row" style="margin-top:4px"><p class="sec-title">' + (k === '日付なし' ? k : k.slice(0, 4) + '年' + (+k.slice(5)) + '月') + '</p><span class="note">' + by[k].length + '件・' + yen(by[k].reduce((s, x) => s + x.amount, 0)) + '</span></div><div class="card list">' + by[k].map(expRow).join('') + '</div>').join('');
+}
+function viewExpenses(q) {
+  if (q && q.get('f')) ui.expChip = q.get('f');
+  const list = filteredExpenses();
+  const bulk = ui.expChip === 'unsettled' && list.length ? '<button class="btn ghost" data-act="expsettle">表示中の ' + list.length + '件（' + yen(list.reduce((s, x) => s + x.amount, 0)) + '）を精算済みにする</button>'
+    : ui.expChip === 'nofreee' && list.length ? '<button class="btn ghost" data-act="expfreee">表示中の ' + list.length + '件を freee 登録済みにする</button>' : '';
+  return top('経費', { sub: '領収書の記録' }) + '<main class="view" style="gap:10px">' +
+    '<button class="btn primary" data-act="newexp">＋ 領収書を登録</button>' +
+    '<div class="chips">' + EXP_CHIPS.map((c) => '<button class="chip' + ((ui.expChip || 'all') === c[0] ? ' on' : '') + '" data-act="expchip" data-v="' + c[0] + '">' + c[1] + '（' + D.expenses.filter(c[2]).length + '）</button>').join('') + '</div>' +
+    '<input class="search" data-input="expQ" placeholder="支払先、勘定科目、金額で探す" value="' + esc(ui.expQ || '') + '">' + bulk +
+    '<div id="exlist" style="display:flex;flex-direction:column;gap:8px">' + expListHtml() + '</div></main>';
+}
+function expAccounts(cur) { const s = new Set(ACCOUNTS); D.expenses.forEach((x) => { if (x['勘定科目']) s.add(x['勘定科目']); }); if (cur) s.add(cur); return [...s]; }
+function viewExpenseForm(id) {
+  const isNew = id === 'new';
+  const rec = isNew ? {} : (D.expMap[id] || null);
+  if (!rec) return top('経費', { back: true }) + '<main class="view"><div class="empty">経費が見つかりません</div></main>';
+  const dr = ui.expDraft && ui.expDraft.id === id ? ui.expDraft : null;
+  const v = Object.assign({ '日付': isNew ? todayStr() : '', '支払方法': (function () { try { return localStorage.getItem('ip_paymethod') || '個人立替'; } catch (e) { return '個人立替'; } })(), '立替者': D.me && D.me.email || '' }, rec, dr ? dr.vals : {});
+  const auto = dr ? dr.auto || [] : [];
+  const ac = (k) => auto.indexOf(k) >= 0 ? ' class="auto"' : '';
+  const f = (k, label, type, ph) => '<label>' + label + '<input data-f="' + k + '"' + ac(k) + ' type="' + (type || 'text') + '"' + (type === 'number' ? ' inputmode="numeric"' : '') + (ph ? ' placeholder="' + ph + '"' : '') + ' value="' + esc(v[k]) + '"></label>';
+  const pjs = sortedProjects();
+  const img = dr && dr.preview ? (dr.isPdf ? '<div class="note">PDF：' + esc(dr.fileName || '') + '</div>' : '<img class="rcpt" src="' + dr.preview + '" alt="領収書">')
+    : (v['画像ID'] ? '<button class="btn ghost" data-act="expimg" data-id="' + esc(v['画像ID']) + '">領収書の画像を見る</button>' : '');
+  const status = dr && dr.status ? '<div class="infobox' + (dr.statusWarn ? ' warnbox' : '') + '">' + dr.status + '</div>' : '';
+  const reg = String(v['登録番号'] || '').replace(/\D/g, '');
+  return top(isNew ? '領収書を登録' : '経費を編集', { back: true }) + '<main class="view" style="gap:12px">' +
+    '<section class="card pad" style="display:flex;flex-direction:column;gap:10px;align-items:stretch">' + img +
+    '<label class="btn ' + (img ? 'ghost' : 'primary') + '" style="text-align:center">' + (img ? '別の画像を選び直す' : '領収書を撮影・選ぶ') + '<input type="file" id="ex_file" accept="image/*,application/pdf" style="display:none"></label>' +
+    (img ? '' : '<div class="note">撮影するか、写真やPDFを選ぶと、日付、金額、登録番号などを読み取って下の欄に入れます。読み取った欄は緑色になります。</div>') + '</section>' + status +
+    '<section class="card pad form" id="exform">' +
+    '<div class="two">' + f('日付', '日付', 'date') + f('合計', '合計（税込、円）', 'number') + '</div>' +
+    f('支払先', '支払先', 'text', '例：佐川急便 渋谷営業所') +
+    '<label>登録番号（インボイス）<input data-f="登録番号"' + ac('登録番号') + ' placeholder="T＋13桁（書かれていなければ空欄）" value="' + esc(v['登録番号']) + '"></label>' +
+    (reg.length === 13 ? '<a class="note" href="https://www.invoice-kohyo.nta.go.jp/regno-search/detail?selRegNo=' + reg + '" target="_blank" rel="noopener">国税庁の公表サイトで登録番号を確かめる ›</a>' : '') +
+    '<div class="two">' + f('10%対象', '10%対象（税込）', 'number') + f('消費税10', 'うち消費税（10%）', 'number') + '</div>' +
+    '<div class="two">' + f('8%対象', '8%対象（税込）', 'number') + f('消費税8', 'うち消費税（8%）', 'number') + '</div>' +
+    '<div class="note" id="ex_check"></div>' +
+    '<label>勘定科目<select data-f="勘定科目"' + ac('勘定科目') + '><option value="">選んでください</option>' + expAccounts(v['勘定科目']).map((a) => '<option' + (a === v['勘定科目'] ? ' selected' : '') + '>' + esc(a) + '</option>').join('') + '</select></label>' +
+    f('品目', '品目・内容', 'text', '例：宅配便 送料、打ち合わせの飲食代') +
+    '<label>支払方法<select data-f="支払方法" id="ex_pay">' + PAY_METHODS.concat(v['支払方法'] && PAY_METHODS.indexOf(v['支払方法']) < 0 ? [v['支払方法']] : []).map((a) => '<option' + (a === v['支払方法'] ? ' selected' : '') + '>' + esc(a) + '</option>').join('') + '</select></label>' +
+    '<div class="two" id="ex_tate"' + (v['支払方法'] === '個人立替' ? '' : ' style="display:none"') + '>' + f('立替者', '立て替えた人') + f('精算日', '精算日（精算したら入れる）', 'date') + '</div>' +
+    '<label>プロジェクト（任意）<select data-f="プロジェクト"><option value="">なし</option>' + pjs.map((p) => '<option value="' + esc(p['プロジェクトID']) + '"' + (p['プロジェクトID'] === v['プロジェクト'] ? ' selected' : '') + '>' + esc(p['プロジェクト名']) + '（' + esc(p['状態'] || '進行中') + '）</option>').join('') + '</select></label>' +
+    '<div class="note">プロジェクトを選ぶと、そのプロジェクトの費用に加わります。</div>' +
+    '<label>メモ<textarea data-f="メモ">' + esc(v['メモ']) + '</textarea></label>' +
+    '<label class="check"><input type="checkbox" data-f="freee登録済み"' + (truthy(v['freee登録済み']) ? ' checked' : '') + '>freee に登録済み</label></section>' +
+    '<div class="note">紙の領収書は捨てずに保管してください。ポータルの画像は管理用の控えです。</div>' +
+    '<button class="btn primary" data-act="saveexp" data-id="' + esc(id) + '">保存する</button>' +
+    (isNew ? '' : '<button class="btn danger" data-act="delexp" data-id="' + esc(id) + '">この経費を削除</button>') + '</main>';
+}
+function updExpForm() {
+  const f = document.getElementById('exform'); if (!f) return;
+  const g = (k) => { const e = f.querySelector('[data-f="' + k + '"]'); return e ? e.value : ''; };
+  const t = num(g('合計')), a10 = num(g('10%対象')), a8 = num(g('8%対象'));
+  const el = document.getElementById('ex_check');
+  if (!t) { el.textContent = ''; return; }
+  if (a10 + a8 !== t) { el.innerHTML = '<span style="color:var(--red);font-weight:700">税率ごとの金額の合計（' + yen(a10 + a8) + '）が、合計（' + yen(t) + '）と合いません。領収書を見て直してください。</span>'; return; }
+  const c10 = Math.floor(a10 * 10 / 110), c8 = Math.floor(a8 * 8 / 108);
+  const off = (Math.abs(num(g('消費税10')) - c10) > 1 && a10) || (Math.abs(num(g('消費税8')) - c8) > 1 && a8);
+  el.innerHTML = off ? '<span style="color:var(--amber);font-weight:700">消費税の額が計算（10%：' + yen(c10) + '、8%：' + yen(c8) + '）と1円以上ずれています。領収書の記載を確かめてください。</span>' : '金額の内訳は合計と合っています。';
+}
+function fileToB64(file) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(new Error('ファイルを読み込めませんでした')); r.readAsDataURL(file); }); }
+/** 写真を JPEG に直して縮める（iPhone の HEIC もブラウザが表示できれば JPEG になる） */
+function imageToJpeg(file, maxSide) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file); const im = new Image();
+    im.onload = () => { const s = Math.min(1, maxSide / Math.max(im.naturalWidth, im.naturalHeight)); const c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * s); c.height = Math.round(im.naturalHeight * s); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.85)); };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('この画像の形式は読み込めませんでした。iPhone の写真は、カメラの設定で「互換性優先」にするか、スクリーンショットにしてから選んでください')); };
+    im.src = url;
+  });
+}
+async function onReceiptFile(input, id) {
+  const file = input.files && input.files[0]; if (!file) return;
+  const cur = formVals('#exform');
+  const prev = ui.expDraft && ui.expDraft.id === id ? ui.expDraft : { id, vals: {}, auto: [] };
+  let preview, base64, mime;
+  try {
+    if (file.type === 'application/pdf') { base64 = await fileToB64(file); mime = 'application/pdf'; preview = 'pdf'; }
+    else { preview = await imageToJpeg(file, 1800); base64 = preview.split(',')[1]; mime = 'image/jpeg'; }
+  } catch (e) { alert(e.message); return; }
+  busy(true, '領収書を読み取っています…');
+  let r;
+  try { r = await api('ocrReceipt', { base64, mime, name: file.name }); } catch (e) { busy(false); if (e.message !== 'auth') alert(e.message); return; }
+  busy(false);
+  const p = parseReceipt(r.text || '', D.expenses, todayStr());
+  const vals = Object.assign({}, cur, { '画像ID': r.fileId, '画像名': r.fileName, '読み取り結果': String(r.text || '').slice(0, 3000) });
+  const auto = [];
+  const put = (k, val) => { if (val === undefined || val === null || val === '') return; vals[k] = val; auto.push(k); };
+  put('日付', p.date); put('合計', p.total); put('登録番号', p.regNo); put('支払先', p.vendor); put('勘定科目', p.account); put('品目', p.item);
+  if (p.total) { put('10%対象', p.amt10); put('8%対象', p.amt8); put('消費税10', p.tax10); put('消費税8', p.tax8); }
+  if (p.payMethod) put('支払方法', p.payMethod);
+  const miss = ['日付', '合計', '支払先', '勘定科目'].filter((k) => auto.indexOf(k) < 0);
+  const status = !r.text ? '<b>文字を読み取れませんでした</b><span>' + esc(r.warning || '画像が暗いか、ぼやけている可能性があります。') + '項目は手で入力してください。画像は保存してあります。</span>'
+    : '<b>読み取った項目を緑色で示しています。領収書と見比べてから保存してください</b>' + (p.fromHistory ? '<span>支払先と勘定科目は、同じ登録番号の過去の経費から入れました。</span>' : '') + (miss.length ? '<span>読み取れなかった項目：' + miss.join('、') + '</span>' : '');
+  ui.expDraft = { id, vals, auto, preview: preview === 'pdf' ? 'pdf' : preview, isPdf: preview === 'pdf', fileName: file.name, status, statusWarn: !r.text || miss.length > 0 };
+  if (prev && prev.vals && prev.vals['画像ID'] && prev.vals['画像ID'] !== r.fileId) ui.expDraft.vals['旧画像ID'] = prev.vals['画像ID'];
+  render(); updExpForm();
+}
+async function saveExpense(id) {
+  const v = formVals('#exform');
+  const dr = ui.expDraft && ui.expDraft.id === id ? ui.expDraft : null;
+  if (dr) { ['画像ID', '画像名', '読み取り結果'].forEach((k) => { if (dr.vals[k] !== undefined) v[k] = dr.vals[k]; }); }
+  if (dr && dr.vals['旧画像ID']) v.discardImage = dr.vals['旧画像ID'];
+  if (!v['日付'] || !(num(v['合計']) > 0)) { alert('日付と合計金額を入力してください'); return; }
+  if (!v['勘定科目']) { alert('勘定科目を選んでください'); return; }
+  if (num(v['10%対象']) + num(v['8%対象']) !== num(v['合計']) && !confirm('税率ごとの金額の合計が、合計金額と合っていません。このまま保存しますか')) return;
+  if (v['支払方法'] !== '個人立替') { v['立替者'] = ''; v['精算日'] = ''; }
+  if (id !== 'new') v['経費ID'] = id;
+  try { localStorage.setItem('ip_paymethod', v['支払方法']); } catch (e) {}
+  if (await write('saveExpense', v, '保存しました')) { ui.expDraft = null; go('#/expenses'); }
+}
+async function openPortalFile(fileId, label) {
+  const w = window.open('', '_blank');
+  if (w) w.document.write('<p style="font-family:sans-serif;padding:24px">' + esc(label || 'ファイル') + 'を読み込んでいます…</p>');
+  busy(true, '読み込んでいます…');
+  try {
+    const r = await api('getFile', { id: fileId });
+    const bin = atob(r.base64); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: r.mime || 'application/octet-stream' }));
+    busy(false);
+    if (w) w.location.href = url; else { const a = document.createElement('a'); a.href = url; a.download = r.name || 'file'; document.body.appendChild(a); a.click(); a.remove(); }
+  } catch (e) { busy(false); if (w) w.close(); if (e.message !== 'auth') alert(e.message); }
+}
+
+/* ================= 仕入価格の改定 ================= */
+function pcTarget(x) { return x['種類'] === '資材' ? D.matMap[x['対象']] : D.pMap[x['対象']]; }
+function pcBasis(x) { return x['種類'] === '資材' ? 1 : basisN(pcTarget(x)); }
+function pcUnitLabel(x) { const t = pcTarget(x); if (!t) return x['単位'] || ''; return x['種類'] === '資材' ? (t['単位'] || '') : basisLabel(t); }
+function buildPriceChanges(d) {
+  d.priceChanges = d.priceChanges || []; d.pcMap = {}; d.priceActs = [];
+  d.priceChanges.forEach((x) => {
+    d.pcMap[x['改定ID']] = x;
+    x.applied = truthy(x['適用済み']);
+    x.future = !x.applied && (x['適用開始日'] || '') > d.today;
+    x.oldV = num(x['改定前単価']); x.newV = num(x['改定後単価']);
+    x.pct = x.oldV ? (x.newV / x.oldV - 1) : null;
+  });
+  d.priceChanges.sort((a, b) => (b['適用開始日'] || '').localeCompare(a['適用開始日'] || ''));
+}
+function buildPriceActs(d) {
+  d.priceActs = [];
+  d.priceChanges.forEach((x) => {
+    const t = pcTarget(x); const nm = (t ? t[x['種類'] === '資材' ? '資材名' : '商品名'] : '（対象不明）');
+    const label = supName(x['仕入先']) + ' ' + nm;
+    const href = '#/price/' + encodeURIComponent(x['改定ID']);
+    if (x.future && !truthy(x['発注検討済み']) && x.newV > x.oldV) d.priceActs.push({ '作業': '値上げ前の発注を検討', '案件名': label + '（' + md(x['適用開始日']) + 'から）', '期日': addDays(x['適用開始日'], -14), href });
+    if (!truthy(x['販売価格見直し済み']) && pcImpact(x).some((r) => r.sale)) d.priceActs.push({ '作業': '販売価格の見直し', '案件名': label + 'の仕入価格の改定', '期日': x['適用開始日'], href });
+  });
+}
+/** 改定で原価が変わる商品と、粗利率の変化（1単位あたりで計算し、表示は商品の数量あたり） */
+function pcImpact(x) {
+  const diff = x.newV - x.oldV; const out = [];
+  const add = (q, dUnit) => {
+    const cost = costOf(q); if (cost == null && !dUnit) return;
+    const n = basisN(q); const before = x.applied ? (cost || 0) - dUnit : (cost || 0); const after = before + dUnit;
+    const sale = num(q['標準単価（円）']) || num(q['小売単価（円）']) || 0;
+    out.push({ p: q, n, before: before * n, after: after * n, sale: sale * n, retail: !num(q['標準単価（円）']) && !!num(q['小売単価（円）']), mBefore: sale ? (sale - before) / sale : null, mAfter: sale ? (sale - after) / sale : null });
+  };
+  if (x['種類'] !== '資材' && D.pMap[x['対象']]) add(D.pMap[x['対象']], diff);
+  D.boms.forEach((b) => { if (b['部品'] === x['対象'] && ((b['種類'] === '資材') === (x['種類'] === '資材'))) { const q = D.pMap[b['商品']]; if (q && !hiddenItem(q)) add(q, num(b['数量']) * diff / basisN(q)); } });
+  return out;
+}
+function pcImpactHtml(x) {
+  const rows = pcImpact(x);
+  if (!rows.length) return '<div class="note">この改定で原価が変わる商品はありません。</div>';
+  const pc = (v) => v == null ? '—' : Math.round(v * 1000) / 10 + '%';
+  return '<div class="card tbl-wrap"><table class="tbl impact"><thead><tr><th>商品</th><th class="r">原価（前 → 後）</th><th class="r">販売単価</th><th class="r">粗利率（前 → 後）</th></tr></thead><tbody>' + rows.map((r) =>
+    '<tr data-act="open" data-href="#/product-edit/' + encodeURIComponent(r.p['商品ID']) + '"><td>' + esc(r.p['商品名']) + '<span class="note" style="display:block">' + esc(basisLabel(r.p)) + 'あたり</span></td><td class="r">' + yenP(r.before) + ' → <b>' + yenP(r.after) + '</b></td><td class="r">' + (r.sale ? yenP(r.sale) + (r.retail ? '<span class="note" style="display:block">小売</span>' : '') : '—') + '</td><td class="r">' + pc(r.mBefore) + ' → <b' + (r.mAfter != null && r.mAfter < r.mBefore ? ' style="color:var(--red)"' : '') + '>' + pc(r.mAfter) + '</b></td></tr>').join('') + '</tbody></table></div>';
+}
+function pcTitle(x) { const t = pcTarget(x); return t ? t[x['種類'] === '資材' ? '資材名' : '商品名'] : '（対象が見つかりません）'; }
+function pcCard(x) {
+  const n = pcBasis(x); const u = pcUnitLabel(x);
+  const st = x.applied ? '<span class="pill green">適用済み</span>' : x.future ? '<span class="pill amber">' + md(x['適用開始日']) + 'から</span>' : '<span class="pill">適用待ち</span>';
+  return '<a class="row" href="#/price/' + encodeURIComponent(x['改定ID']) + '"><span class="c" style="color:var(--ink);font-weight:500">' + esc(pcTitle(x)) + '<span class="note" style="display:block;font-weight:400">' + esc(supName(x['仕入先'])) + '・' + ymd(x['適用開始日']) + '（' + esc(x['判定基準'] || '発注日') + '）</span></span>' +
+    '<span style="flex:none;text-align:right;font-size:13px">' + yenP(x.oldV * n) + ' → <b>' + yenP(x.newV * n) + '</b><span class="note" style="display:block">/' + esc(u) + (x.pct != null ? '・' + (x.pct >= 0 ? '+' : '') + Math.round(x.pct * 1000) / 10 + '%' : '') + '</span></span>' + st + '</a>';
+}
+function viewPrices() {
+  const up = D.priceChanges.filter((x) => !x.applied), done = D.priceChanges.filter((x) => x.applied);
+  return top('仕入価格の改定', { back: true }) + '<main class="view" style="gap:12px">' +
+    '<div class="note">仕入先から届いた価格改定の記録です。適用開始日になると、商品マスタの仕入単価（資材は単価）が新しい価格に自動で切り替わり、原価の内訳を使う商品の原価も計算し直します。</div>' +
+    '<button class="btn primary" data-act="open" data-href="#/price-edit/new">＋ 価格改定を登録</button>' +
+    (up.length ? '<p class="sec-title">これから適用</p><div class="card list">' + up.map(pcCard).join('') + '</div>' : '') +
+    '<p class="sec-title">適用済み</p><div class="card list">' + (done.map(pcCard).join('') || '<div class="empty">まだありません</div>') + '</div></main>';
+}
+function viewPrice(id) {
+  const x = D.pcMap[id];
+  if (!x) return top('仕入価格の改定', { back: true }) + '<main class="view"><div class="empty">記録が見つかりません</div></main>';
+  const n = pcBasis(x), u = pcUnitLabel(x);
+  const diff = (x.newV - x.oldV) * n;
+  const st = x.applied ? '適用済み（' + ymd(x['適用日']) + 'に仕入単価を切り替えました）' : x.future ? ymd(x['適用開始日']) + 'に仕入単価を自動で切り替えます' : '次にポータルを開いたときに切り替えます';
+  const t = pcTarget(x);
+  return top('仕入価格の改定', { back: true }) + '<main class="view" style="gap:12px">' +
+    '<section class="card pad" style="display:flex;flex-direction:column;gap:6px"><span class="note">' + esc(supName(x['仕入先'])) + '</span><b style="font-size:17px">' + esc(pcTitle(x)) + '</b>' +
+    '<div style="font-size:15px">' + yenP(x.oldV * n) + ' → <b style="font-size:18px">' + yenP(x.newV * n) + '</b> /' + esc(u) + '（税抜）</div>' +
+    '<span class="note">' + (diff >= 0 ? '+' : '−') + yenP(Math.abs(diff)) + (x.pct != null ? '（' + (x.pct >= 0 ? '+' : '') + Math.round(x.pct * 1000) / 10 + '%）' : '') + '</span></section>' +
+    '<section class="card kv"><div><span>適用開始日</span><span>' + ymd(x['適用開始日']) + '（' + esc(x['判定基準'] || '発注日') + 'で判定）</span></div><div><span>状態</span><span>' + st + '</span></div>' +
+    (x['条件'] ? '<div><span>条件</span><span>' + esc(x['条件']) + '</span></div>' : '') + (x['理由'] ? '<div><span>理由</span><span>' + esc(x['理由']) + '</span></div>' : '') +
+    '<div><span>登録</span><span>' + ymd(x['登録日']) + '</span></div></section>' +
+    (x['通知書ID'] ? '<button class="btn ghost" data-act="pcfile" data-id="' + esc(x['通知書ID']) + '">通知書を開く（' + esc(x['通知書名'] || '') + '）</button>' : '') +
+    (x['メモ'] ? '<section class="card memo">' + esc(x['メモ']) + '</section>' : '') +
+    '<p class="sec-title">原価と粗利への影響</p>' + pcImpactHtml(x) +
+    '<div class="note">販売単価は商品マスタの卸売の単価（なければ小売の単価）です。ロット価格は含めていません。</div>' +
+    '<p class="sec-title">対応</p><section class="card pad form">' +
+    (x.future && x.newV > x.oldV ? '<label class="check"><input type="checkbox" data-act2="pcflag" data-k="発注検討済み" data-id="' + esc(id) + '"' + (truthy(x['発注検討済み']) ? ' checked' : '') + '>値上げ前の発注を検討した（ネクストアクションから外す）</label>' : '') +
+    '<label class="check"><input type="checkbox" data-act2="pcflag" data-k="販売価格見直し済み" data-id="' + esc(id) + '"' + (truthy(x['販売価格見直し済み']) ? ' checked' : '') + '>販売価格を見直した（ネクストアクションから外す）</label></section>' +
+    (x.future ? '<button class="btn" data-act="open" data-href="#/new-po?s=' + encodeURIComponent(x['仕入先']) + (t && x['種類'] !== '資材' ? '&p=' + encodeURIComponent(x['対象']) : '') + '">今の価格で発注する</button>' : '') +
+    '<button class="btn primary" data-act="open" data-href="#/price-edit/' + encodeURIComponent(id) + '">編集する</button>' +
+    '<button class="btn danger" data-act="delpc" data-id="' + esc(id) + '">この記録を削除</button></main>';
+}
+function pcTargetOptions(sid, sel) {
+  const ps = D.products.filter((p) => !sid || p['仕入先'] === sid).sort((a, b) => (a['商品名'] || '').localeCompare(b['商品名'] || '', 'ja'));
+  const ms = D.materials.filter((m) => !sid || m['仕入先'] === sid).sort((a, b) => (a['資材名'] || '').localeCompare(b['資材名'] || '', 'ja'));
+  const others = sid ? D.products.filter((p) => p['仕入先'] !== sid).sort((a, b) => (a['商品名'] || '').localeCompare(b['商品名'] || '', 'ja')) : [];
+  const o = (v, label) => '<option value="' + esc(v) + '"' + (v === sel ? ' selected' : '') + '>' + esc(label) + '</option>';
+  return '<option value="">選んでください</option>' + (ps.length ? '<optgroup label="' + (sid ? 'この仕入先の商品' : '商品') + '">' + ps.map((p) => o('商品:' + p['商品ID'], p['商品名'] + '（' + basisLabel(p) + '）')).join('') + '</optgroup>' : '') +
+    (ms.length ? '<optgroup label="' + (sid ? 'この仕入先の資材' : '資材') + '">' + ms.map((m) => o('資材:' + m['資材ID'], m['資材名'] + '（' + (m['単位'] || '') + '）')).join('') + '</optgroup>' : '') +
+    (others.length ? '<optgroup label="ほかの商品">' + others.map((p) => o('商品:' + p['商品ID'], p['商品名'] + '（' + basisLabel(p) + '）')).join('') + '</optgroup>' : '');
+}
+function viewPriceForm(id, q) {
+  const x = id === 'new' ? { '判定基準': '発注日', '種類': '商品', '対象': q.get('p') || '', '仕入先': q.get('s') || (q.get('p') && D.pMap[q.get('p')] ? D.pMap[q.get('p')]['仕入先'] : '') } : (D.pcMap[id] || {});
+  const sel = x['対象'] ? (x['種類'] === '資材' ? '資材:' : '商品:') + x['対象'] : '';
+  const n = x['対象'] ? pcBasis(x) : 1;
+  const sups = D.suppliers.slice().sort((a, b) => (a['仕入先名'] || '').localeCompare(b['仕入先名'] || '', 'ja'));
+  const pv = (v) => v === '' || v == null ? '' : Math.round(num(v) * n * 10000) / 10000;
+  return top(id === 'new' ? '価格改定を登録' : '価格改定を編集', { back: true }) + '<main class="view" style="gap:12px"><section class="card pad form" id="pcform">' +
+    '<label>仕入先<select id="pc_s"><option value="">選んでください</option>' + sups.map((s) => '<option value="' + esc(s['仕入先ID']) + '"' + (s['仕入先ID'] === x['仕入先'] ? ' selected' : '') + '>' + esc(supLabel(s)) + '</option>').join('') + '</select></label>' +
+    '<label>対象の商品・資材<select id="pc_t">' + pcTargetOptions(x['仕入先'], sel) + '</select></label>' +
+    '<div class="two"><label>改定前の単価（円、税抜）<input id="pc_old" type="number" step="any" inputmode="decimal" value="' + esc(pv(x['改定前単価'])) + '"' + (id === 'new' ? '' : ' data-touched="1"') + '></label><label>改定後の単価（円、税抜）<input id="pc_new" type="number" step="any" inputmode="decimal" value="' + esc(pv(x['改定後単価'])) + '"></label></div>' +
+    '<div class="note" id="pc_unit"></div>' +
+    '<div class="two"><label>適用開始日<input id="pc_date" type="date" value="' + esc(x['適用開始日'] || '') + '"></label><label>何の日付で判定するか<select id="pc_basis">' + ['発注日', '出荷日', '納品日'].map((b) => '<option' + (b === (x['判定基準'] || '発注日') ? ' selected' : '') + '>' + b + '</option>').join('') + '</select></label></div>' +
+    '<label>条件（任意）<input id="pc_cond" value="' + esc(x['条件'] || '') + '" placeholder="例：送料は税抜3万円以上の注文で無料"></label>' +
+    '<label>理由（任意）<input id="pc_reason" value="' + esc(x['理由'] || '') + '" placeholder="例：収量の減少と生産コストの上昇"></label>' +
+    '<label>通知書（PDFや写真、任意）<input id="pc_file" type="file" accept="application/pdf,image/*"></label>' + (x['通知書ID'] ? '<div class="note">登録済み：' + esc(x['通知書名'] || '') + '（選び直すと置き換わります）</div>' : '') +
+    '<label>メモ<textarea id="pc_memo">' + esc(x['メモ'] || '') + '</textarea></label></section>' +
+    '<div class="infobox" id="pc_info"></div><div id="pc_impact"></div>' +
+    '<button class="btn primary" data-act="savepc" data-id="' + esc(id) + '">保存する</button></main>';
+}
+function pcFormTarget() { const v = val('pc_t'); if (!v) return null; const i = v.indexOf(':'); return { kind: v.slice(0, i), id: v.slice(i + 1) }; }
+function updPriceForm(changed) {
+  const f = document.getElementById('pcform'); if (!f) return;
+  if (changed === 'pc_s') { document.getElementById('pc_t').innerHTML = pcTargetOptions(val('pc_s'), ''); }
+  const tg = pcFormTarget();
+  const fake = tg ? { '種類': tg.kind, '対象': tg.id } : null;
+  const n = fake ? pcBasis(fake) : 1, u = fake ? pcUnitLabel(fake) : '';
+  const oldIn = document.getElementById('pc_old');
+  if (tg && (changed === 'pc_t' || changed === 'pc_s' || (changed === 'init' && oldIn.value === '')) && !oldIn.dataset.touched) { const t = pcTarget(fake); const cur = tg.kind === '資材' ? num(t && t['単価']) : costOf(t); oldIn.value = cur != null && cur !== '' ? Math.round(cur * n * 10000) / 10000 : ''; }
+  document.getElementById('pc_unit').textContent = tg ? '単価は ' + u + ' あたりの金額です（商品マスタの仕入単価と同じ単位）。' : '';
+  const o = num(oldIn.value), nw = num(val('pc_new')), d = val('pc_date');
+  const info = document.getElementById('pc_info');
+  if (!tg || !nw) { info.innerHTML = '<b>対象と改定後の単価を入れると、原価と粗利への影響を表示します</b>'; document.getElementById('pc_impact').innerHTML = ''; return; }
+  const x = { '種類': tg.kind, '対象': tg.id, oldV: o / n, newV: nw / n, applied: false };
+  const fut = d && d > todayStr();
+  info.innerHTML = '<b>' + (o ? (nw >= o ? '+' : '−') + yenP(Math.abs(nw - o)) + '/' + esc(u) + '（' + (nw >= o ? '+' : '') + Math.round((nw / o - 1) * 1000) / 10 + '%）' : '改定前の単価が未入力です') + '</b>' +
+    (d ? '<span>' + (fut ? ymd(d) + 'に、商品マスタの仕入単価を ' + yenP(nw) + ' に自動で切り替えます。それまでの発注は今の単価のままです。' : '適用開始日を過ぎているため、保存するとすぐに仕入単価を切り替えます。') + '</span>' : '<span>適用開始日を入れてください。</span>') +
+    (fut && nw > o ? '<span>ネクストアクションに「値上げ前の発注を検討」（' + md(addDays(d, -14)) + '）を出します。</span>' : '');
+  document.getElementById('pc_impact').innerHTML = '<p class="sec-title">原価と粗利への影響</p>' + pcImpactHtml(x);
+}
+async function savePriceChange(id) {
+  const tg = pcFormTarget();
+  if (!val('pc_s') || !tg) { alert('仕入先と対象を選んでください'); return; }
+  const fake = { '種類': tg.kind, '対象': tg.id }; const n = pcBasis(fake);
+  if (!(num(val('pc_new')) > 0)) { alert('改定後の単価を入力してください'); return; }
+  if (!val('pc_date')) { alert('適用開始日を入力してください'); return; }
+  const v = { '仕入先': val('pc_s'), '種類': tg.kind, '対象': tg.id, '改定前単価': val('pc_old') === '' ? '' : num(val('pc_old')) / n, '改定後単価': num(val('pc_new')) / n, '単位': tg.kind === '資材' ? ((D.matMap[tg.id] || {})['単位'] || '') : ((D.pMap[tg.id] || {})['単位'] || ''),
+    '適用開始日': val('pc_date'), '判定基準': val('pc_basis'), '条件': val('pc_cond'), '理由': val('pc_reason'), 'メモ': val('pc_memo') };
+  if (id !== 'new') v['改定ID'] = id;
+  const fi = document.getElementById('pc_file');
+  if (fi && fi.files && fi.files[0]) { const file = fi.files[0]; if (file.size > 15 * 1024 * 1024) { alert('ファイルが大きすぎます（15MBまで）'); return; } v.file = { base64: await fileToB64(file), mime: file.type || 'application/pdf', name: file.name }; }
+  if (await write('savePriceChange', v, '保存しました')) { const nid = id !== 'new' ? id : (ui.lastWrite && ui.lastWrite.savedId); if (nid) location.replace('#/price/' + encodeURIComponent(nid)); else go('#/prices'); }
+}
+function pcListFor(filter, title) {
+  const list = D.priceChanges.filter(filter);
+  if (!list.length) return '';
+  return '<p class="sec-title">' + title + '（' + list.length + '件）</p><div class="card list">' + list.map(pcCard).join('') + '</div>';
 }
 
 /* ================= イベント ================= */
@@ -1688,6 +2117,16 @@ document.addEventListener('click', async (ev) => {
     case 'savemat': { const v = formVals('#matform'); if (!v['資材名']) { alert('資材名を入力してください'); break; } if (id !== 'new') v['資材ID'] = id; if (await write('saveMaterial', v, '保存しました')) go('#/materials'); break; }
     case 'delmat': { const refs = matRefs(id); if (refs.length) { showDelBox('mat', id, refs); break; } if (confirm('この資材を削除しますか。元に戻せません')) { if (await write('deleteMaterial', { id }, '削除しました')) go('#/materials'); } break; }
     case 'savetask': { const v = formVals('#tform'); if (!v['作業'] || !v['期日']) { alert('作業と期日を入力してください'); break; } if (await write('saveTask', v, 'タスクを登録しました')) go('#/'); break; }
+    case 'newexp': ui.expDraft = null; go('#/expense/new'); break;
+    case 'expchip': ui.expChip = el.dataset.v; if (location.hash.indexOf('?') >= 0) location.replace('#/expenses'); else render(); break;
+    case 'saveexp': await saveExpense(id); break;
+    case 'delexp': if (confirm('この経費を削除しますか。領収書の画像もドライブのゴミ箱に移ります')) { if (await write('deleteExpense', { id }, '削除しました')) { ui.expDraft = null; go('#/expenses'); } } break;
+    case 'expimg': await openPortalFile(id, '領収書'); break;
+    case 'expsettle': { const ids = filteredExpenses().map((x) => x['経費ID']); const d = prompt('精算日を入れてください（YYYY-MM-DD）', todayStr()); if (!d) break; if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { alert('日付は 2026-12-07 の形で入れてください'); break; } await write('settleExpenses', { ids, date: d }, ids.length + '件を精算済みにしました'); break; }
+    case 'expfreee': { const ids = filteredExpenses().map((x) => x['経費ID']); if (confirm(ids.length + '件を freee 登録済みにしますか')) await write('markExpensesFreee', { ids }, '更新しました'); break; }
+    case 'savepc': await savePriceChange(id); break;
+    case 'delpc': if (confirm('この価格改定の記録を削除しますか。すでに切り替えた仕入単価は元に戻りません。通知書はドライブのゴミ箱に移ります')) { if (await write('deletePriceChange', { id }, '削除しました')) go('#/prices'); } break;
+    case 'pcfile': await openPortalFile(id, '通知書'); break;
     case 'donetask': if (await write('completeTask', { id }, '完了にしました')) go('#/'); break;
   }
 });
@@ -1713,6 +2152,7 @@ document.addEventListener('input', (ev) => {
     if (t.dataset.input === 'perQ') document.getElementById('perlist').innerHTML = personList().html;
     if (t.dataset.input === 'poQ') document.getElementById('plist').innerHTML = poListHtml();
     if (t.dataset.input === 'stockQ') document.getElementById('slist').innerHTML = stockListHtml();
+    if (t.dataset.input === 'expQ') document.getElementById('exlist').innerHTML = expListHtml();
     return;
   }
   if (t.id === 'of_cq') {
@@ -1725,11 +2165,18 @@ document.addEventListener('input', (ev) => {
   if (t.closest && t.closest('#poform')) updPOForm();
   if (t.closest && (t.closest('#bomsec') || t.closest('#pform') || t.closest('#tiersec'))) updBom();
   if (t.closest && t.closest('#pjform')) updPjForm();
+  if (t.closest && t.closest('#exform')) updExpForm();
+  if (t.id === 'pc_old') t.dataset.touched = '1';
+  if (t.closest && t.closest('#pcform')) updPriceForm(t.id);
 });
 document.addEventListener('change', (ev) => {
   const t = ev.target;
   markDirty(t);
   if (t.id === 'del_ok') { document.getElementById('del_go').disabled = !t.checked; return; }
+  if (t.id === 'ex_file') { const m = /#\/expense\/([^?]*)/.exec(location.hash); onReceiptFile(t, decodeURIComponent(m ? m[1] : 'new')); return; }
+  if (t.id === 'ex_pay') { const b = document.getElementById('ex_tate'); if (b) b.style.display = t.value === '個人立替' ? '' : 'none'; }
+  if (t.dataset && t.dataset.act2 === 'pcflag') { write('flagPriceChange', { id: t.dataset.id, k: t.dataset.k, v: t.checked }, '更新しました'); return; }
+  if (t.closest && t.closest('#pcform')) { updPriceForm(t.id); return; }
   if (t.id === 'so_cost') { t.dataset.auto = '0'; return; }
   if (t.id === 'so_p' || t.id === 'so_loc') { updStockOp(); return; }
   if (t.classList && t.classList.contains('pl_p')) { const p = D.pMap[t.value]; const u = t.closest('.po-line').querySelector('.pl_u'); if (p && costOf(p) != null) u.value = costOf(p); updPOForm(); return; }
