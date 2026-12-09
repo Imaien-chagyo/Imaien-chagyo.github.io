@@ -138,6 +138,9 @@ function setData(raw, silent) {
     const cur = o['通貨'] || 'JPY';
     const rate = cur === 'JPY' ? 1 : (num(o['為替レート']) || fx);
     o.yen = o.total * rate;
+    o.exempt = orderExempt(o.c, cur);
+    o.tx = taxOf(o.lines, o.exempt, null, d.pMap);
+    o.gross = o.tx.gross; o.yenGross = o.gross * rate;
     o.cancel = truthy(o['キャンセル']);
     o.status = o.cancel ? 'cancel' : o['入金日'] ? 'done' : o['請求日'] ? 'unpaid' : o['出荷日'] ? 'uninvoiced' : 'unshipped';
     o.step = { unshipped: 1, uninvoiced: 2, unpaid: 3, done: 4, cancel: 0 }[o.status];
@@ -172,6 +175,9 @@ function buildPurchases(d) {
     x.lines = byP[x['発注ID']] || [];
     x.total = x.lines.reduce((s, l) => s + num(l['数量']) * num(l['単価']), 0);
     x.recv = x.lines.reduce((s, l) => s + num(l['入荷数量'] === '' ? l['数量'] : l['入荷数量']) * num(l['単価']), 0);
+    // 消費税：入荷済みは入荷数量、入荷前は発注数量で計算する
+    x.tx = taxOf(x.lines, false, x['入荷日'] ? (l) => num(l['入荷数量'] === '' ? l['数量'] : l['入荷数量']) : null, d.pMap);
+    x.gross = x.tx.gross;
     x.cancel = truthy(x['キャンセル']);
     x.status = x.cancel ? 'cancel' : x['支払日'] ? 'done' : x['入荷日'] ? 'unpaid' : 'ordered';
     x.step = { ordered: 1, unpaid: 2, done: 3, cancel: 0 }[x.status];
@@ -192,6 +198,24 @@ function poTaxIncl(x, received) {
   const sub = { 8: 0, 10: 0 };
   x.lines.forEach((l) => { const q = received && l['入荷数量'] !== '' ? num(l['入荷数量']) : num(l['数量']); const r = num((D.pMap[l['商品']] || {})['税率']) === 10 ? 10 : 8; sub[r] += q * num(l['単価']); });
   return Math.round(sub[8] + sub[10] + Math.floor(sub[8] * 0.08) + Math.floor(sub[10] * 0.1));
+}
+/** 税抜の明細から消費税を計算する。税率ごとに合計してから切り捨て（請求書と同じ計算）。免税（輸出）なら消費税は0 */
+function taxOf(lines, exempt, qtyOf, pMap) {
+  const r = { sub8: 0, sub10: 0, tax8: 0, tax10: 0, exempt: !!exempt }; const pm = pMap || D.pMap;
+  lines.forEach((l) => { const q = qtyOf ? qtyOf(l) : num(l['数量']); const amt = q * num(l['単価']); if (num((pm[l['商品']] || {})['税率']) === 10) r.sub10 += amt; else r.sub8 += amt; });
+  r.sub = r.sub8 + r.sub10;
+  if (!exempt) { r.tax8 = Math.floor(r.sub8 * 0.08); r.tax10 = Math.floor(r.sub10 * 0.1); }
+  r.tax = r.tax8 + r.tax10; r.gross = r.sub + r.tax;
+  return r;
+}
+function orderExempt(c, cur) { return !!((c && c['国'] && c['国'] !== 'JP') || cur === 'EUR'); }
+/** 明細表の下に出す 小計・消費税・合計の行 */
+function taxRows(t, fmt) {
+  if (t.exempt) return '<tr><td>小計</td><td></td><td class="r">' + fmt(t.sub) + '</td></tr><tr><td class="note">消費税</td><td></td><td class="r note">輸出のため免税</td></tr><tr class="total"><td>合計</td><td></td><td class="r">' + fmt(t.gross) + '</td></tr>';
+  return '<tr><td>小計（税抜）</td><td></td><td class="r">' + fmt(t.sub) + '</td></tr>' +
+    (t.sub8 ? '<tr><td class="note">消費税（8%' + (t.sub10 ? '、対象 ' + fmt(t.sub8) : '') + '）</td><td></td><td class="r note">' + fmt(t.tax8) + '</td></tr>' : '') +
+    (t.sub10 ? '<tr><td class="note">消費税（10%' + (t.sub8 ? '、対象 ' + fmt(t.sub10) : '') + '）</td><td></td><td class="r note">' + fmt(t.tax10) + '</td></tr>' : '') +
+    '<tr class="total"><td>合計（税込）</td><td></td><td class="r">' + fmt(t.gross) + '</td></tr>';
 }
 function isStockItem(p) { return !!p && !(p['在庫管理'] === false || String(p['在庫管理']).toUpperCase() === 'FALSE'); }
 function r3(x) { return Math.round(x * 1000) / 1000; }
@@ -373,15 +397,15 @@ function viewDashPC() {
   let fyCur = 0, fyPrev = 0; months.forEach((k) => { if (k <= cur) { fyCur += tot(k); fyPrev += tot(shiftMonth(k, -12)); } });
   const unpaid = D.orders.filter((o) => o.status === 'unpaid');
   const over = unpaid.filter((o) => o['支払期日'] && dayDiff(o['支払期日']) < 0);
-  const sum = (a) => a.reduce((x, o) => x + o.yen, 0);
+  const sum = (a) => a.reduce((x, o) => x + o.yenGross, 0);
   const oldest = over.reduce((m, o) => Math.max(m, -dayDiff(o['支払期日'])), 0);
   const stockValue = D.stock.reduce((x, g) => x + g.value, 0); const low = D.stock.filter((g) => g.low).length;
   const cnt = (st) => D.orders.filter((o) => o.status === st).length;
   const kpi = (label, value, sub, cls, href) => '<a class="kpi kpi-l' + (cls ? ' ' + cls : '') + '"' + (href ? ' href="' + href + '"' : '') + '><span>' + label + '</span><b>' + value + '</b><small>' + sub + '</small></a>';
   const kpis = '<section class="kpis six">' +
     kpi((+cur.slice(5)) + '月の売上', man(tot(cur)), pctLabel(tot(cur), tot(shiftMonth(cur, -12)), '前年同月比')) +
-    kpi('今年度の累計', man(fyCur), pctLabel(fyCur, fyPrev, '前年度の同じ時期と比べて')) +
-    kpi('入金待ち', yen(sum(unpaid)), unpaid.length + '件', '', '#/orders" data-act="goorders" data-chip="unpaid') +
+    kpi('今年度の累計（税抜）', man(fyCur), pctLabel(fyCur, fyPrev, '前年度の同じ時期と比べて')) +
+    kpi('入金待ち（税込）', yen(sum(unpaid)), unpaid.length + '件', '', '#/orders" data-act="goorders" data-chip="unpaid') +
     kpi('うち期日超過', yen(sum(over)), over.length + '件' + (oldest ? '・最長 ' + oldest + '日超過' : ''), over.length ? 'warn-red' : '', '#/orders" data-act="goorders" data-chip="unpaid') +
     kpi('在庫金額', yen(stockValue), low ? '安全在庫割れ ' + low + '品目' : '安全在庫割れなし', low ? 'warn-amber' : '', '#/stock" data-act="stockwarn') +
     kpi('進行中の受注', (cnt('unshipped') + cnt('uninvoiced') + cnt('unpaid')) + '件', '出荷待ち ' + cnt('unshipped') + '・請求待ち ' + cnt('uninvoiced') + '・入金待ち ' + cnt('unpaid'), '', '#/orders" data-act="goorders" data-chip="active') + '</section>';
@@ -398,7 +422,7 @@ function viewDashPC() {
       '<span class="stack">' + (ho ? '<i class="os' + '" style="height:' + ho + 'px"></i>' : '') + (hj ? '<i class="jp' + (ho ? '' : ' cap') + '" style="height:' + hj + 'px"></i>' : '') + '</span>' +
       (v.prev ? '<em class="prev" style="bottom:' + hpx(v.prev) + 'px"></em>' : '') + '</button>';
   }).join('');
-  const chart = '<section class="card pad fychart"><div class="h2row"><h2>月別の売上　' + fyStart().slice(0, 4) + '年度（2月〜翌1月）</h2><span class="note">万円・請求ベース</span></div>' +
+  const chart = '<section class="card pad fychart"><div class="h2row"><h2>月別の売上　' + fyStart().slice(0, 4) + '年度（2月〜翌1月）</h2><span class="note">万円・税抜・請求ベース</span></div>' +
     '<div class="legend"><span><span class="sw jp"></span>国内</span><span><span class="sw os"></span>海外</span><span><span class="sw prevsw"></span>前年度の同じ月</span><span class="ro" id="fyread">' + fyReadout(vals.find((v) => v.k === selK)) + '</span></div>' +
     '<div class="chart big"><div class="yax" style="height:' + H + 'px">' + [4, 3, 2, 1, 0].map((i) => '<span>' + Math.round(step * i / 10000).toLocaleString('ja-JP') + '</span>').join('') + '</div>' +
     '<div style="flex:1;display:flex;flex-direction:column"><div class="plot" style="height:' + H + 'px">' + [0, 25, 50, 75].map((p) => '<div class="grid" style="top:' + p + '%"></div>').join('') + cols + '</div>' +
@@ -411,7 +435,7 @@ function viewDashPC() {
   const allU = sum(unpaid) || 1;
   const aging = buckets.map((b) => {
     const os = unpaid.filter((o) => b[1](o['支払期日'] ? dayDiff(o['支払期日']) : 0));
-    const by = {}; os.forEach((o) => { const k = o.billTo['取引先名'] || ''; const x = by[k] || (by[k] = { name: k, yen: 0, n: 0, days: 0, id: o['受注ID'] }); x.yen += o.yen; x.n++; const dd = o['支払期日'] ? -dayDiff(o['支払期日']) : 0; if (dd >= x.days) { x.days = dd; x.id = o['受注ID']; } });
+    const by = {}; os.forEach((o) => { const k = o.billTo['取引先名'] || ''; const x = by[k] || (by[k] = { name: k, yen: 0, n: 0, days: 0, id: o['受注ID'] }); x.yen += o.yenGross; x.n++; const dd = o['支払期日'] ? -dayDiff(o['支払期日']) : 0; if (dd >= x.days) { x.days = dd; x.id = o['受注ID']; } });
     const list = Object.keys(by).map((k) => by[k]).sort((a, c) => c.yen - a.yen);
     const amt = sum(os);
     return '<div class="age"><div class="age-h"><span class="pill ' + b[2] + '">' + b[0] + '</span><b>' + yen(amt) + '</b><span class="note">' + os.length + '件</span></div>' +
@@ -468,7 +492,7 @@ function viewDash() {
   const unpaid = D.orders.filter((o) => o.status === 'unpaid');
   const over = unpaid.filter((o) => o['支払期日'] && dayDiff(o['支払期日']) < 0);
   const notyet = unpaid.filter((o) => over.indexOf(o) < 0);
-  const sum = (a) => a.reduce((s, o) => s + o.yen, 0);
+  const sum = (a) => a.reduce((s, o) => s + o.yenGross, 0);
   const so = sum(over), sn = sum(notyet);
   const payBar = (so + sn) > 0 ? '<div class="pay-bar">' + (so ? '<div style="flex:' + so + '"></div>' : '') + (sn ? '<div style="flex:' + sn + '"></div>' : '') + '</div>' : '';
 
@@ -484,7 +508,7 @@ function viewDash() {
     '<main class="view wide">' +
     '<section class="kpis"><div class="kpi"><span>' + mlabel(cur) + 'の売上</span><b>' + man(vals[5]) + '</b></div><div class="kpi"><span>' + mlabel(ms[4]) + 'の売上</span><b>' + man(vals[4]) + '</b></div><div class="kpi" title="' + esc(fyLabel()) + '"><span>今年度の累計</span><b>' + man(fyTotal) + '</b></div></section>' +
     '<div class="dcols"><div class="dcol">' +
-    '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="h2row"><h2>月別の売上</h2><span class="note">万円・請求ベース</span></div>' +
+    '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="h2row"><h2>月別の売上</h2><span class="note">万円・税抜・請求ベース</span></div>' +
     '<div class="legend"><span><span class="sw"></span>売上</span><span class="ro">' + mlabel(ms[sel]) + '：' + man(vals[sel]) + '</span></div>' + chart + '</section>' +
     '<section class="card pad" style="display:flex;flex-direction:column;gap:8px;cursor:pointer" data-act="goorders" data-chip="unpaid"><div class="h2row"><h2>入金待ち</h2><b style="font-size:15px">' + yen(so + sn) + '</b></div>' + payBar +
     '<div class="h2row" style="font-size:12px"><span style="color:var(--red);font-weight:700">期日超過 ' + over.length + '件 ' + yen(so) + '</span><span class="muted">期日前 ' + notyet.length + '件 ' + yen(sn) + '</span></div></section>' +
@@ -520,7 +544,7 @@ function orderCard(o) {
   const a = o.act; const dd = a ? due(a['期日']) : null;
   return '<div class="ocard' + (o.cancel ? ' cancelled' : '') + '" data-act="open" data-href="#/order/' + encodeURIComponent(o['受注ID']) + '">' +
     '<div class="l1"><b>' + esc(custLabel(o.c)) + '</b><span class="note" style="flex:none">' + esc(o.no) + '・' + md(o['受注日']) + '</span></div>' + billNote(o.c) +
-    '<div class="l2"><span>' + esc(o.summary) + '</span><b>' + money(o.total, o['通貨']) + '</b></div>' + stepsHtml(o) +
+    '<div class="l2"><span>' + esc(o.summary) + '</span><b>' + money(o.gross, o['通貨']) + '<small class="note" style="font-weight:400"> ' + (o.exempt ? '免税' : '税込') + '</small></b></div>' + stepsHtml(o) +
     (a ? '<div class="nextline"><span class="muted">次の作業</span><span class="due-' + (dd.cls === 'red' ? 'red' : dd.cls === 'amber' ? 'amber' : 'normal') + '">' + esc(dd.label) + '</span><span>' + esc(a['作業']) + '</span></div>' : '') + '</div>';
 }
 function filteredOrders() {
@@ -549,7 +573,7 @@ const ORDER_COLS = [
   { k: 'cust', label: '取引先', val: (o) => custLabel(o.c), html: (o) => '<b>' + esc(custLabel(o.c)) + '</b>' + (o.c.bill ? '<div class="note">帳合先 ' + esc(o.c.bill['取引先名']) + '</div>' : '') },
   { k: 'bill', label: '帳合先', val: (o) => (o.c.bill ? o.c.bill['取引先名'] : '') },
   { k: 'sum', label: '内容', val: (o) => o.summary },
-  { k: 'amt', label: '金額', r: true, val: (o) => o.yen, html: (o) => money(o.total, o['通貨']) },
+  { k: 'amt', label: '金額（税込）', r: true, val: (o) => o.yenGross, html: (o) => money(o.gross, o['通貨']) },
   { k: 'st', label: '状態', val: (o) => o.step, html: (o) => '<span class="pill ' + ({ unshipped: '', uninvoiced: 'amber', unpaid: 'amber', done: 'green' }[o.status] || '') + '">' + STATUS_LABEL[o.status] + '</span>' },
   { k: 'next', label: '次の作業', val: (o) => (o.act ? o.act['期日'] : '9'), html: (o) => { if (!o.act) return ''; const dd = due(o.act['期日']); return esc(o.act['作業']) + ' <span class="due-' + ({ red: 'red', amber: 'amber' }[dd.cls] || 'normal') + '">' + esc(dd.label) + '</span>'; } },
   { k: 'inv', label: '請求番号', val: (o) => (o.inv ? o.inv['請求番号'] : '') }
@@ -559,7 +583,7 @@ function orderGroups(list, by) {
   list.forEach((o) => {
     const c = by === 'bill' ? o.billTo : o.c; const key = by === 'bill' ? (o.c.bill ? o.c['帳合先'] : o['取引先']) : o['取引先'];
     const g = G[key] || (G[key] = { key, c, orders: [], total: 0, unpaid: 0, last: '', subs: {} });
-    g.orders.push(o); if (!o.cancel) { g.total += o.yen; if (o.status === 'unpaid') g.unpaid += o.yen; }
+    g.orders.push(o); if (!o.cancel) { g.total += o.yen; if (o.status === 'unpaid') g.unpaid += o.yenGross; }
     if ((o['受注日'] || '') > g.last) g.last = o['受注日'] || '';
     if (by === 'bill' && o.c.bill) g.subs[o.c['取引先名']] = 1;
   });
@@ -607,23 +631,24 @@ function viewOrder(id) {
         '<div class="note">請求書PDFを' + esc(o.billTo['取引先名']) + ' 宛て（' + (overseas ? '英語' : '日本語') + '）で作り、Googleドライブに保存します。支払条件は' + esc(payLabel(o.c)) + (o.c.bill ? '（帳合先の条件）' : '') + 'で、今日付けで請求すると支払期日は' + ymd(dueFrom(t, o.c)) + 'になります。' + (cur === 'EUR' ? '為替レートは請求日時点のEUR/JPYを自動で記録します。' : '') + '</div>' +
         '<button class="btn primary" data-act="invoice" data-id="' + esc(id) + '">請求を記録する</button></div>';
     }
-    if (o.status === 'unpaid') actionHtml = '<div class="inline-form form"><b style="font-size:14px">入金を記録</b><div class="two"><label>入金日<input type="date" id="f_date" value="' + t + '"></label><label>入金額（' + cur + '）<input type="number" step="any" inputmode="decimal" id="f_amount" value="' + (Math.round(o.total * 100) / 100) + '"></label></div><button class="btn primary" data-act="pay" data-id="' + esc(id) + '">入金を記録する</button></div>';
+    if (o.status === 'unpaid') actionHtml = '<div class="inline-form form"><b style="font-size:14px">入金を記録</b><div class="two"><label>入金日<input type="date" id="f_date" value="' + t + '"></label><label>入金額（' + cur + '）<input type="number" step="any" inputmode="decimal" id="f_amount" value="' + (Math.round(o.gross * 100) / 100) + '"></label></div><button class="btn primary" data-act="pay" data-id="' + esc(id) + '">入金を記録する</button></div>';
   }
   const undoStep = { uninvoiced: 'ship', unpaid: 'invoice', done: 'payment' }[o.status];
   const kv = [['取引先', '<a href="#/customer/' + encodeURIComponent(o['取引先']) + '">' + esc(custLabel(o.c)) + '</a>']].concat(o.c.bill ? [['帳合先（請求書の宛先）', '<a href="#/customer/' + encodeURIComponent(o.c['帳合先']) + '">' + esc(o.c.bill['取引先名']) + '</a>']] : []).concat([ ['受注日', ymd(o['受注日'])], ['出荷元', esc(o['出荷元'])], ['出荷予定日', ymd(o['出荷予定日'])], ['出荷日', ymd(o['出荷日'])], ['追跡番号', esc(o['追跡番号'] || '—')], ['請求日', ymd(o['請求日'])]]);
   if (cur === 'EUR') kv.push(['為替レート', o['為替レート'] ? esc(o['為替レート']) + ' 円/ユーロ' : '—']);
   kv.push(['支払期日', ymd(o['支払期日'])], ['入金日', ymd(o['入金日'])], ['入金額', o['入金額'] !== '' && o['入金額'] != null ? money(o['入金額'], cur) : '—'], ['登録者', esc(o['登録者'] || '—')]);
   const lines = o.lines.map((l) => { const p = D.pMap[l['商品']] || {}; return '<tr><td>' + esc(p['商品名'] || l['商品']) + '</td><td class="r">' + qtyFmt(l['数量']) + esc(p['単位'] || '') + ' × ' + money(l['単価'], cur) + '</td><td class="r">' + money(num(l['数量']) * num(l['単価']), cur) + '</td></tr>'; }).join('');
-  const editForm = ui.edit ? '<section class="card pad form"><b style="font-size:14px">内容を編集</b><div class="two"><label>出荷予定日<input type="date" id="e_plan" value="' + esc(o['出荷予定日']) + '"></label><label>出荷元<select id="e_from">' + CONFIG.LOCATIONS.map((l) => '<option' + (l === o['出荷元'] ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></label></div>' +
+  const editForm = ui.edit ? orderLinesEditor(o) + '<section class="card pad form"><b style="font-size:14px">日付・出荷元・メモ</b><div class="two"><label>出荷予定日<input type="date" id="e_plan" value="' + esc(o['出荷予定日']) + '"></label><label>出荷元<select id="e_from">' + CONFIG.LOCATIONS.map((l) => '<option' + (l === o['出荷元'] ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></label></div>' +
     '<div class="two"><label>追跡番号<input id="e_track" value="' + esc(o['追跡番号']) + '"></label><label>支払期日<input type="date" id="e_due" value="' + esc(o['支払期日']) + '"></label></div><label>メモ<textarea id="e_memo">' + esc(o['メモ']) + '</textarea></label>' +
     '<div class="btns"><button class="btn ghost" data-act="editoff">やめる</button><button class="btn primary" data-act="saveorder" data-id="' + esc(id) + '">保存する</button></div></section>' : '';
+  ui.editOrderId = ui.edit ? id : null;
   return top(o.no + '　' + (o.c['取引先名'] || ''), { back: true }) + '<main class="view" style="gap:12px">' +
-    '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="h2row"><b>' + esc(custLabel(o.c)) + '</b><b style="font-size:17px">' + money(o.total, cur) + '</b></div>' +
-    (cur !== 'JPY' ? '<div class="note" style="text-align:right">円換算 ' + yen(o.yen) + (o['為替レート'] ? '' : '（最新レートで概算）') + '</div>' : '') + stepsHtml(o) +
+    '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="h2row"><b>' + esc(custLabel(o.c)) + '</b><b style="font-size:17px">' + money(o.gross, cur) + '<small class="note" style="font-weight:400"> ' + (o.exempt ? '免税' : '税込') + '</small></b></div>' +
+    (cur !== 'JPY' ? '<div class="note" style="text-align:right">円換算 ' + yen(o.yenGross) + (o['為替レート'] ? '' : '（最新レートで概算）') + '</div>' : '') + stepsHtml(o) +
     (o.act ? '<div class="nextline"><span class="muted">次の作業</span><span class="due-' + ({ red: 'red', amber: 'amber' }[due(o.act['期日']).cls] || 'normal') + '">' + esc(due(o.act['期日']).label) + '</span><span>' + esc(o.act['作業']) + '</span></div>' : '') + '</section>' +
     (actionHtml ? '<section class="card">' + actionHtml + '</section>' : '') + editForm +
-    '<section class="card"><table class="lines">' + lines + '<tr class="total"><td>合計</td><td></td><td class="r">' + money(o.total, cur) + '</td></tr></table></section>' +
-    invoiceCard(o) +
+    (ui.edit ? '' : '<section class="card"><table class="lines">' + lines + taxRows(o.tx, (v) => money(v, cur)) + '</table></section>') +
+    invMismatch(o) + invoiceCard(o) +
     '<section class="card kv">' + kv.map((x) => '<div><span>' + x[0] + '</span><span>' + x[1] + '</span></div>').join('') + '</section>' +
     (o['メモ'] ? '<section class="card memo">' + esc(o['メモ']) + '</section>' : '') +
     '<div class="btns">' + (ui.edit ? '' : '<button class="btn ghost" data-act="editon">内容を編集</button>') + (undoStep && !o.cancel ? '<button class="btn ghost" data-act="undo" data-id="' + esc(id) + '" data-step="' + undoStep + '">直前の工程を取り消す</button>' : '') +
@@ -678,6 +703,61 @@ function shipStockNote(o) {
     (short.length ? '<div class="warnbox">' + short.map((pid) => { const g = D.sMap[pid + '|' + loc]; return esc((D.pMap[pid] || {})['商品名']) + '：' + esc(loc) + 'の在庫 ' + qtyFmt(g ? g.qty : 0) + unitOf(pid) + '（必要 ' + qtyFmt(need[pid]) + unitOf(pid) + '）'; }).join('<br>') + '<br>在庫が足りません。出荷元を確認してください。</div>' : '');
 }
 
+/* ---------- 受注の明細の編集 ---------- */
+function lineHtmlV(i, l) {
+  let h = lineHtml(i).replace('<div class="line-item" data-line="' + i + '">', '<div class="line-item" data-line="' + i + '" data-auto="0">');
+  const pid = l['商品'];
+  if (h.indexOf('value="' + esc(pid) + '">') >= 0) h = h.replace('value="' + esc(pid) + '">', 'value="' + esc(pid) + '" selected>');
+  else h = h.replace('<option value="">選択</option>', '<option value="">選択</option><option value="' + esc(pid) + '" selected>' + esc((D.pMap[pid] || {})['商品名'] || pid) + '</option>');
+  return h.replace('class="l_q"', 'class="l_q" value="' + esc(l['数量']) + '"').replace('class="l_u"', 'class="l_u" value="' + esc(l['単価']) + '"');
+}
+function orderLinesEditor(o) {
+  const warn = [];
+  if (o['出荷日']) warn.push('出荷済みです。明細を変えて保存すると、' + esc(o['出荷元']) + ' の在庫の差し引きも新しい明細でやり直します。');
+  if (o['請求日']) warn.push('請求書は自動では変わりません。保存したあとに、請求書を新しい明細で作り直すか聞きます。');
+  if (o['入金日']) warn.push('入金済みの受注です。入金額は変わりません。');
+  return '<section class="card pad form" id="oe_form"><b style="font-size:14px">明細（単価は税抜）</b>' + (warn.length ? '<div class="warnbox">' + warn.join('<br>') + '</div>' : '') +
+    '<div id="oe_lines" style="display:flex;flex-direction:column;gap:10px">' + (o.lines.length ? o.lines.map((l, i) => lineHtmlV(i, l)).join('') : lineHtml(0)) + '</div>' +
+    '<button class="btn ghost" data-act="addline" style="min-height:40px">＋ 商品を追加（配送料など）</button>' +
+    '<div class="sumbox"><span class="note" id="oe_note">合計</span><b id="oe_total"></b></div></section>';
+}
+function updOrderEdit() {
+  const o = D.orders.find((x) => x['受注ID'] === ui.editOrderId); if (!o) return;
+  const cur = o['通貨'] || 'JPY';
+  document.querySelectorAll('#oe_lines .line-item').forEach((el) => { const p = D.pMap[el.querySelector('.l_p').value]; el.querySelector('.l_q').placeholder = p ? (p['単位'] || '') : ''; el.querySelector('.l_u').placeholder = cur === 'EUR' ? '€' : '¥'; el.querySelector('.l_unit').textContent = ''; });
+  const t = taxOf(formLines('#oe_lines'), o.exempt);
+  document.getElementById('oe_total').textContent = money(t.gross, cur);
+  document.getElementById('oe_note').innerHTML = t.exempt ? '合計（' + cur + '、輸出のため免税）' : '合計（税込）<span style="display:block">税抜 ' + money(t.sub, cur) + '＋消費税 ' + money(t.tax, cur) + '</span>' + (Math.abs(t.gross - o.gross) >= 0.005 ? '<span style="display:block;color:var(--amber)">変更前 ' + money(o.gross, cur) + '</span>' : '');
+}
+function invMismatch(o) {
+  if (!o.inv || o.cancel || ui.edit) return '';
+  const cur = o.inv['通貨'] || o['通貨'] || 'JPY';
+  if (Math.abs(num(o.inv['合計']) - o.gross) < (cur === 'EUR' ? 0.005 : 1)) return '';
+  return '<div class="warnbox">請求書 ' + esc(o.inv['請求番号']) + '（第' + esc(o.inv['版']) + '版）の合計 ' + money(o.inv['合計'], cur) + ' と、今の明細の合計 ' + money(o.gross, cur) + ' が違います。明細を直したときは、下の「内容を直して作り直す」で請求書を作り直してください。</div>';
+}
+async function saveOrderEdit(id) {
+  const o = D.orders.find((x) => x['受注ID'] === id); if (!o) return;
+  const fields = { '出荷予定日': val('e_plan'), '出荷元': val('e_from'), '追跡番号': val('e_track'), '支払期日': val('e_due'), 'メモ': val('e_memo') };
+  const lines = [...document.querySelectorAll('#oe_lines .line-item')].map((el) => ({ productId: el.querySelector('.l_p').value, qty: el.querySelector('.l_q').value, price: el.querySelector('.l_u').value || 0 })).filter((l) => l.productId || num(l.qty));
+  if (lines.some((l) => !l.productId || !(num(l.qty) > 0))) { alert('商品と数量が入っていない行があります。不要な行は × で消してください'); return; }
+  if (!lines.length) { alert('明細を1行以上入れてください'); return; }
+  const key = (a) => a.map((l) => [l.productId, num(l.qty), num(l.price)].join('|')).join(';');
+  const linesChanged = key(lines) !== key(o.lines.map((l) => ({ productId: l['商品'], qty: l['数量'], price: l['単価'] })));
+  const shipChanged = o['出荷日'] && fields['出荷元'] !== o['出荷元'];
+  if (!linesChanged && !shipChanged) { if (await write('updateOrder', { id, fields }, '保存しました')) { ui.edit = false; render(); } return; }
+  busy(true);
+  try {
+    const data = await api('saveOrder', { id, fields, lines: linesChanged ? lines : null });
+    ui.lastWrite = data; setData(data, true); busy(false); ui.edit = false; render(); toast('保存しました');
+    const n = D.orders.find((x) => x['受注ID'] === id);
+    if (linesChanged && n && n.inv && !n.cancel && confirm('明細を変えたので、請求書（' + n.inv['請求番号'] + '）を新しい明細で作り直しますか（第' + (num(n.inv['版']) + 1) + '版を作ります）')) await write('issueInvoice', { id }, '請求書を作り直しました', '請求書を作り直しています…');
+  } catch (e) {
+    busy(false);
+    if (/不明な操作/.test(e.message)) alert('明細の変更を保存する機能は、サーバー側の更新がまだ済んでいません。明細は元のままです。日付・出荷元・メモだけを保存する場合は、明細を元に戻してから保存してください。');
+    else if (e.message !== 'auth') alert(e.message);
+  }
+}
+
 /* ---------- 受注フォーム ---------- */
 function viewOrderForm(cid) {
   const cs = D.customers.slice().sort((a, b) => (a['取引先名'] || '').localeCompare(b['取引先名'] || '', 'ja'));
@@ -689,7 +769,7 @@ function viewOrderForm(cid) {
     '<div class="two"><label>区分<select id="nc_kind">' + ['', 'カフェ', '卸', '小売', '個人', 'その他'].map((x) => '<option value="' + x + '">' + (x || '未設定') + '</option>').join('') + '</select></label><span></span></div>' + payFields('', 30, 'data-n') +
     '<label>先方の担当者・メール（任意）<input id="nc_contact" placeholder="例：山田さん yamada@example.com"></label></div>' +
     '<div id="of_lines" style="display:flex;flex-direction:column;gap:10px"></div><button class="btn ghost" data-act="addline" style="min-height:40px">＋ 商品を追加</button>' +
-    '<div class="sumbox"><span class="note" id="of_curnote">合計</span><b id="of_total">¥0</b></div>' +
+    '<div class="sumbox"><span class="note" id="of_curnote">合計（税込）</span><b id="of_total">¥0</b></div><div class="note">単価は税抜で入れてください。消費税は商品マスタの税率で計算します（海外の取引先は免税）。</div>' +
     '<div class="two"><label>出荷予定日<input type="date" id="of_plan" value="' + addDays(todayStr(), 3) + '"></label><label>出荷元<select id="of_from">' + CONFIG.LOCATIONS.map((l) => '<option>' + l + '</option>').join('') + '</select></label></div>' +
     '<label>メモ（任意）<textarea id="of_memo" placeholder="納品先、条件など"></textarea></label></section>' +
     '<div class="infobox" id="of_preview"></div><button class="btn primary" data-act="createorder">登録する</button></main>';
@@ -712,8 +792,9 @@ function filterCustSelect(text) {
   else sel.value = q && hit.length ? hit[0]['取引先ID'] : '';
   if (sel.value !== prev) onCustChange();
 }
-function isNewCust() { return document.getElementById('of_c').value === '__new'; }
+function isNewCust() { const s = document.getElementById('of_c'); return !!s && s.value === '__new'; }
 function formCust() {
+  if (!document.getElementById('of_c')) { const o = ui.editOrderId && D.orders.find((x) => x['受注ID'] === ui.editOrderId); return o ? Object.assign({}, o.c, { '通貨': o['通貨'] || o.c['通貨'] }) : null; }
   if (isNewCust()) return { '取引先名': val('nc_name'), '国': val('nc_country'), '通貨': val('nc_cur'), '支払条件': val('nc_pay'), '支払サイト日数': val('nc_site') || 30 };
   return D.cMap[document.getElementById('of_c').value] || null;
 }
@@ -737,7 +818,9 @@ function setLinePrice(el) {
   el.querySelector('.l_u').value = r.price === '' ? '' : Math.round(r.price * 10000) / 10000;
   el.dataset.auto = '1';
 }
+function formLines(sel) { return [...document.querySelectorAll(sel + ' .line-item')].map((el) => ({ '商品': el.querySelector('.l_p').value, '数量': el.querySelector('.l_q').value, '単価': el.querySelector('.l_u').value })).filter((l) => l['商品']); }
 function updOrderForm() {
+  if (document.getElementById('oe_lines')) { updOrderEdit(); return; }
   const cur = formCur(); let total = 0;
   document.querySelectorAll('#of_lines .line-item').forEach((el) => {
     const p = D.pMap[el.querySelector('.l_p').value];
@@ -748,9 +831,10 @@ function updOrderForm() {
     el.querySelector('.l_u').placeholder = cur === 'EUR' ? '€' : '¥';
     total += num(el.querySelector('.l_q').value) * num(el.querySelector('.l_u').value);
   });
-  document.getElementById('of_total').textContent = money(total, cur);
-  document.getElementById('of_curnote').textContent = '合計（' + cur + '）';
   const c = formCust();
+  const t = taxOf(formLines('#of_lines'), orderExempt(c, cur));
+  document.getElementById('of_total').textContent = money(t.gross, cur);
+  document.getElementById('of_curnote').innerHTML = t.exempt ? '合計（' + cur + '、輸出のため免税）' : '合計（税込）<span style="display:block">税抜 ' + money(t.sub, cur) + '＋消費税 ' + money(t.tax, cur) + '</span>';
   const plan = document.getElementById('of_plan').value;
   const overseas = c && c['国'] && c['国'] !== 'JP';
   const dueS = plan ? addDays(plan, -2) : '';
@@ -791,14 +875,14 @@ function poNext(x) {
 function poCard(x) {
   return '<div class="ocard' + (x.cancel ? ' cancelled' : '') + '" data-act="open" data-href="#/po/' + encodeURIComponent(x['発注ID']) + '">' +
     '<div class="l1"><b>' + esc(x.sup['仕入先名']) + '</b><span class="note" style="flex:none">' + esc(x.no) + '・' + md(x['発注日']) + '</span></div>' +
-    '<div class="l2"><span>' + esc(x.summary) + '</span><b>' + yen(x.total) + '</b></div>' + poSteps(x) + poNext(x) + '</div>';
+    '<div class="l2"><span>' + esc(x.summary) + '</span><b>' + yen(x.gross) + '<small class="note" style="font-weight:400"> 税込</small></b></div>' + poSteps(x) + poNext(x) + '</div>';
 }
 const PO_COLS = [
   { k: 'no', label: '発注番号', val: (x) => x.no },
   { k: 'date', label: '発注日', val: (x) => x['発注日'] || '', html: (x) => ymd(x['発注日']) },
   { k: 'sup', label: '仕入先', val: (x) => x.sup['仕入先名'], html: (x) => '<b>' + esc(x.sup['仕入先名']) + '</b>' },
   { k: 'sum', label: '内容', val: (x) => x.summary },
-  { k: 'amt', label: '金額（税抜）', r: true, val: (x) => x.total, html: (x) => yen(x.total) },
+  { k: 'amt', label: '金額（税込）', r: true, val: (x) => x.gross, html: (x) => yen(x.gross) },
   { k: 'st', label: '状態', val: (x) => x.step, html: (x) => '<span class="pill ' + ({ ordered: '', unpaid: 'amber', done: 'green' }[x.status] || '') + '">' + PO_STATUS[x.status] + '</span>' },
   { k: 'loc', label: '入荷先', val: (x) => x['入荷先'] || '' },
   { k: 'arr', label: '入荷予定・入荷日', val: (x) => x['入荷日'] || x['入荷予定日'] || '', html: (x) => (x['入荷日'] ? '入荷 ' + ymd(x['入荷日']) : x['入荷予定日'] ? '予定 ' + ymd(x['入荷予定日']) : '—') },
@@ -848,9 +932,9 @@ function viewPO(id) {
     '<label>支払期日<input type="date" id="e_due" value="' + esc(x['支払期日']) + '"></label><label>メモ<textarea id="e_memo">' + esc(x['メモ']) + '</textarea></label>' +
     '<div class="btns"><button class="btn ghost" data-act="editoff">やめる</button><button class="btn primary" data-act="savepo" data-id="' + esc(id) + '">保存する</button></div></section>' : '';
   return top(x.no + '　' + x.sup['仕入先名'], { back: true }) + '<main class="view" style="gap:12px">' +
-    '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="h2row"><b>' + esc(x.sup['仕入先名']) + '</b><b style="font-size:17px">' + yen(x.total) + '<span class="note">（税抜）</span></b></div>' + poSteps(x) + poNext(x) + '</section>' +
+    '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="h2row"><b>' + esc(x.sup['仕入先名']) + '</b><b style="font-size:17px">' + yen(x.gross) + '<span class="note">（税込）</span></b></div>' + poSteps(x) + poNext(x) + '</section>' +
     (actionHtml ? '<section class="card">' + actionHtml + '</section>' : '') + editForm +
-    '<section class="card"><table class="lines">' + lines + '<tr class="total"><td>合計（税抜）</td><td></td><td class="r">' + yen(x.total) + '</td></tr><tr><td class="note">税込の見込み</td><td></td><td class="r note">' + yen(poTaxIncl(x, recvd)) + '</td></tr></table></section>' +
+    '<section class="card"><table class="lines">' + lines + taxRows(x.tx, yen) + '</table></section>' + (x['入荷日'] ? '<div class="note">入荷数量で計算しています。</div>' : '') +
     '<section class="card kv">' + kv.map((r) => '<div><span>' + r[0] + '</span><span>' + r[1] + '</span></div>').join('') + '</section>' +
     (x['メモ'] ? '<section class="card memo">' + esc(x['メモ']) + '</section>' : '') +
     '<div class="btns">' + (ui.edit ? '' : '<button class="btn ghost" data-act="editon">内容を編集</button>') + (undo && !x.cancel ? '<button class="btn ghost" data-act="poundo" data-id="' + esc(id) + '" data-step="' + undo + '">直前の工程を取り消す</button>' : '') +
@@ -871,7 +955,7 @@ function viewPOForm(q) {
   return top('発注を登録', { back: true }) + '<main class="view" style="gap:12px"><section class="card pad form" id="poform">' +
     '<label>仕入先<select id="po_s"><option value="">選んでください</option>' + sups.map((x) => '<option value="' + esc(x['仕入先ID']) + '"' + (x['仕入先ID'] === sid ? ' selected' : '') + '>' + esc(supLabel(x)) + '</option>').join('') + '</select></label>' +
     '<div id="po_lines" style="display:flex;flex-direction:column;gap:10px">' + poLineHtml(pid) + '</div><button class="btn ghost" data-act="addpoline" style="min-height:40px">＋ 商品を追加</button>' +
-    '<div class="sumbox"><span class="note">合計（税抜）</span><b id="po_total">¥0</b></div>' +
+    '<div class="sumbox"><span class="note" id="po_note">合計（税込）</span><b id="po_total">¥0</b></div><div class="note">単価は税抜で入れてください。消費税は商品マスタの税率で計算します。</div>' +
     '<div class="two"><label>入荷予定日<input type="date" id="po_plan" value="' + addDays(todayStr(), 7) + '"></label><label>入荷先<select id="po_loc">' + CONFIG.LOCATIONS.map((l) => '<option' + (l === loc ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></label></div>' +
     '<label>メモ（任意）<textarea id="po_memo" placeholder="発注の方法（電話、メール）、条件など"></textarea></label></section>' +
     '<div class="infobox" id="po_info"></div><button class="btn primary" data-act="createpo">登録する</button></main>';
@@ -884,7 +968,9 @@ function updPOForm() {
     el.querySelector('.pl_q').placeholder = p ? (p['単位'] || '') : '';
     total += num(el.querySelector('.pl_q').value) * num(el.querySelector('.pl_u').value);
   });
-  document.getElementById('po_total').textContent = yen(total);
+  const tt = taxOf([...document.querySelectorAll('#po_lines .po-line')].map((el) => ({ '商品': el.querySelector('.pl_p').value, '数量': el.querySelector('.pl_q').value, '単価': el.querySelector('.pl_u').value })), false);
+  document.getElementById('po_total').textContent = yen(tt.gross);
+  document.getElementById('po_note').innerHTML = '合計（税込）<span style="display:block">税抜 ' + yen(tt.sub) + '＋消費税 ' + yen(tt.tax) + '</span>';
   const sp = D.products.filter((p) => sid && p['仕入先'] === sid).map((p) => p['商品名']);
   const plan = val('po_plan');
   const sup = sid ? D.supMap[sid] : null; const lim = sup ? num(sup['送料無料の下限']) : 0;
@@ -910,7 +996,7 @@ async function receivePO(id) {
 /* ================= 営業（取引先） ================= */
 function custStats(c) {
   const fy = fyStart(); const os = D.orders.filter((o) => o['取引先'] === c['取引先ID'] && !o.cancel);
-  return { fy: os.filter((o) => o['請求日'] && o['請求日'].slice(0, 7) >= fy).reduce((s, o) => s + o.yen, 0), unpaid: os.filter((o) => o.status === 'unpaid').reduce((s, o) => s + o.yen, 0), last: os.reduce((m, o) => (o['受注日'] > m ? o['受注日'] : m), ''), n: os.length };
+  return { fy: os.filter((o) => o['請求日'] && o['請求日'].slice(0, 7) >= fy).reduce((s, o) => s + o.yen, 0), unpaid: os.filter((o) => o.status === 'unpaid').reduce((s, o) => s + o.yenGross, 0), last: os.reduce((m, o) => (o['受注日'] > m ? o['受注日'] : m), ''), n: os.length };
 }
 function billParents() { const ids = {}; D.customers.forEach((c) => { if (c.bill) ids[c['帳合先']] = 1; }); return Object.keys(ids).map((k) => D.cMap[k]).sort((a, b) => (a['取引先名'] || '').localeCompare(b['取引先名'] || '', 'ja')); }
 function filteredCustomers() {
@@ -2104,9 +2190,9 @@ document.addEventListener('click', async (ev) => {
     case 'pay': await write('recordPayment', { id, date: val('f_date'), amount: val('f_amount') }, '入金を記録しました'); break;
     case 'undo': if (confirm('直前の工程の記録を取り消しますか')) await write('undoStep', { id, step: el.dataset.step }, '取り消しました'); break;
     case 'cancel': if (confirm(el.dataset.v === '1' ? 'この受注をキャンセルにしますか' : 'キャンセルを取り消しますか')) await write('updateOrder', { id, fields: { 'キャンセル': el.dataset.v === '1' } }, '更新しました'); break;
-    case 'saveorder': if (await write('updateOrder', { id, fields: { '出荷予定日': val('e_plan'), '出荷元': val('e_from'), '追跡番号': val('e_track'), '支払期日': val('e_due'), 'メモ': val('e_memo') } }, '保存しました')) { ui.edit = false; render(); } break;
-    case 'addline': { const w = document.getElementById('of_lines'); w.insertAdjacentHTML('beforeend', lineHtml(w.children.length)); updOrderForm(); break; }
-    case 'rmline': { const w = document.getElementById('of_lines'); if (w.children.length > 1) el.closest('.line-item').remove(); updOrderForm(); break; }
+    case 'saveorder': await saveOrderEdit(id); break;
+    case 'addline': { const w = document.getElementById('oe_lines') || document.getElementById('of_lines'); w.insertAdjacentHTML('beforeend', lineHtml(w.children.length)); updOrderForm(); break; }
+    case 'rmline': { const w = el.closest('#oe_lines, #of_lines'); if (w && w.children.length > 1) el.closest('.line-item').remove(); updOrderForm(); break; }
     case 'createorder': await createOrder(); break;
     case 'savecust': { const v = formVals('#cform'); if (!v['取引先名']) { alert('取引先名を入力してください'); break; } if (id !== 'new') v['取引先ID'] = id; const before = new Set(D.customers.map((c) => c['取引先ID'])); if (await write('saveCustomer', v, '保存しました')) { const n = id !== 'new' ? D.cMap[id] : D.customers.find((c) => !before.has(c['取引先ID'])); go(n ? '#/customer/' + encodeURIComponent(n['取引先ID']) : '#/sales'); } break; }
     case 'savesup': { const v = formVals('#supform'); if (!v['仕入先名']) { alert('仕入先名を入力してください'); break; } if (id !== 'new') v['仕入先ID'] = id; if (await write('saveSupplier', v, '保存しました')) go('#/suppliers'); break; }
@@ -2165,7 +2251,7 @@ document.addEventListener('input', (ev) => {
   }
   if (t.classList && t.classList.contains('l_q')) { const li = t.closest('.line-item'); if (li && li.dataset.auto !== '0') setLinePrice(li); }
   if (t.classList && t.classList.contains('l_u')) { const li = t.closest('.line-item'); if (li) li.dataset.auto = '0'; }
-  if (t.closest && t.closest('#oform')) updOrderForm();
+  if (t.closest && (t.closest('#oform') || t.closest('#oe_lines'))) updOrderForm();
   if (t.closest && t.closest('#poform')) updPOForm();
   if (t.closest && (t.closest('#bomsec') || t.closest('#pform') || t.closest('#tiersec'))) updBom();
   if (t.closest && t.closest('#pjform')) updPjForm();
