@@ -765,7 +765,7 @@ function viewOrderForm(cid) {
   return top('受注を登録', { back: true }) + '<main class="view" style="gap:12px"><section class="card pad form" id="oform">' +
     '<label>取引先<input class="search" style="height:40px" placeholder="取引先名で絞り込み" id="of_cq"><select id="of_c">' + opts + '</select></label>' +
     '<div class="subform hidden" id="of_newc"><b>新しい取引先（取引先マスタにも登録されます）</b><label>取引先名<input id="nc_name" placeholder="例：Cafe Graz"></label>' +
-    '<div class="two"><label>国<select id="nc_country">' + COUNTRIES.map((x) => '<option>' + x + '</option>').join('') + '</select></label><label>通貨<select id="nc_cur"><option>JPY</option><option>EUR</option></select></label></div>' +
+    '<div class="two"><label>国<select id="nc_country">' + countryOpts('JP') + '</select></label><label>通貨<select id="nc_cur"><option>JPY</option><option>EUR</option></select></label></div>' +
     '<div class="two"><label>区分<select id="nc_kind">' + ['', 'カフェ', '卸', '小売', '個人', 'その他'].map((x) => '<option value="' + x + '">' + (x || '未設定') + '</option>').join('') + '</select></label><span></span></div>' + payFields('', 30, 'data-n') +
     '<label>先方の担当者・メール（任意）<input id="nc_contact" placeholder="例：山田さん yamada@example.com"></label></div>' +
     '<div id="of_lines" style="display:flex;flex-direction:column;gap:10px"></div><button class="btn ghost" data-act="addline" style="min-height:40px">＋ 商品を追加</button>' +
@@ -1005,7 +1005,7 @@ function filteredCustomers() {
   if (ui.custBill === '__none') list = list.filter((c) => !c.bill);
   else if (ui.custBill === '__has') list = list.filter((c) => c.bill);
   else if (ui.custBill) list = list.filter((c) => c['帳合先'] === ui.custBill || c['取引先ID'] === ui.custBill);
-  if (q) list = list.filter((c) => ((c['取引先名'] || '') + ' ' + (c.bill ? c.bill['取引先名'] : '') + ' ' + (c['国'] || '') + ' ' + (c['メモ'] || '')).toLowerCase().indexOf(q) >= 0);
+  if (q) list = list.filter((c) => ((c['取引先名'] || '') + ' ' + (c.bill ? c.bill['取引先名'] : '') + ' ' + (c['国'] || '') + ' ' + (COUNTRY_JA[c['国']] || '') + ' ' + (c['メモ'] || '')).toLowerCase().indexOf(q) >= 0);
   return list.map((c) => ({ c, s: custStats(c) })).sort((a, b) => (b.s.last || '').localeCompare(a.s.last || '') || (a.c['取引先名'] || '').localeCompare(b.c['取引先名'] || '', 'ja'));
 }
 function custCard(c, s) {
@@ -1241,14 +1241,17 @@ function viewCustomer(id) {
       '<button class="btn" data-act="moveorders" data-id="' + esc(id) + '">受注を移す</button></div></details>' : '') +
     (os.length ? '<div class="note">受注がある取引先は削除できません。先に受注を削除してください。</div>' : kids.length ? '<div class="note">帳合先として使われている取引先は削除できません。</div>' : '<button class="btn danger" data-act="delcust" data-id="' + esc(id) + '">この取引先を削除</button>') + '</main>';
 }
-const COUNTRIES = ['JP', 'AT', 'DE', 'NL', 'IT', 'FR', 'CZ', 'SK', 'SI', 'HU', 'GB', 'US', 'AE', 'DO'];
+const COUNTRIES = ['JP', 'AT', 'DE', 'NL', 'BE', 'IT', 'FR', 'ES', 'CZ', 'SK', 'SI', 'HU', 'PL', 'SE', 'DK', 'CH', 'GB', 'US', 'CA', 'AE', 'SA', 'QA', 'SG', 'HK', 'TW', 'KR', 'CN', 'TH', 'AU', 'DO'];
+const COUNTRY_JA = { JP: '日本', AT: 'オーストリア', DE: 'ドイツ', NL: 'オランダ', BE: 'ベルギー', IT: 'イタリア', FR: 'フランス', ES: 'スペイン', CZ: 'チェコ', SK: 'スロバキア', SI: 'スロベニア', HU: 'ハンガリー', PL: 'ポーランド', SE: 'スウェーデン', DK: 'デンマーク', CH: 'スイス', GB: 'イギリス', US: 'アメリカ', CA: 'カナダ', AE: 'アラブ首長国連邦（UAE、ドバイ・アブダビ）', SA: 'サウジアラビア', QA: 'カタール', SG: 'シンガポール', HK: '香港', TW: '台湾', KR: '韓国', CN: '中国', TH: 'タイ', AU: 'オーストラリア', DO: 'ドミニカ共和国' };
+/** 国の選択肢。値は2文字のコード、表示は「コード 国名」 */
+function countryOpts(sel) { const list = sel && COUNTRIES.indexOf(sel) < 0 ? COUNTRIES.concat([sel]) : COUNTRIES; return list.map((x) => '<option value="' + esc(x) + '"' + (x === sel ? ' selected' : '') + '>' + esc(x) + (COUNTRY_JA[x] ? ' ' + COUNTRY_JA[x] : '') + '</option>').join(''); }
 /** 取引先の画面の中で、新しい帳合先を取引先マスタに登録するための入力欄（帳合先で「＋ 新しい帳合先を登録」を選んだときに出す） */
 function newBillForm(c) {
   const g = (id, label, type, ph) => '<label>' + label + '<input id="' + id + '" type="' + (type || 'text') + '"' + (ph ? ' placeholder="' + ph + '"' : '') + '></label>';
   return '<div class="subform hidden" id="cf_newbill"><b>新しい帳合先（取引先マスタにも登録されます）</b>' +
     '<div class="note">この取引先の受注の請求書は、帳合先の宛名で出します。支払期日も帳合先の支払条件で決まります。</div>' +
     g('nb_name', '帳合先の名前', 'text', '例：Bonchi') +
-    '<div class="two"><label>国<select id="nb_country">' + COUNTRIES.map((x) => '<option' + (x === (c['国'] || 'JP') ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label><label>通貨<select id="nb_cur">' + ['JPY', 'EUR'].map((x) => '<option' + (x === (c['通貨'] || 'JPY') ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label></div>' +
+    '<div class="two"><label>国<select id="nb_country">' + countryOpts(c['国'] || 'JP') + '</select></label><label>通貨<select id="nb_cur">' + ['JPY', 'EUR'].map((x) => '<option' + (x === (c['通貨'] || 'JPY') ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label></div>' +
     '<div class="two"><label>区分<select id="nb_kind">' + ['卸', 'カフェ', '小売', 'その他', ''].map((x) => '<option value="' + x + '">' + (x || '未設定') + '</option>').join('') + '</select></label><span></span></div>' +
     '<div class="two"><label>支払条件<select id="nb_pay"><option value="">翌月末払い（請求日の翌月末）</option><option value="日数指定">請求日から日数で決める</option></select></label><label>日数（日数で決める場合）<input id="nb_days" type="number" inputmode="numeric" value="30" disabled></label></div>' +
     g('nb_contact', '先方の担当者') + '<div class="two">' + g('nb_mail', 'メール（請求書の送り先）', 'email') + g('nb_tel', '電話', 'tel') + '</div>' + g('nb_addr', '住所（請求書の宛先）') + '</div>';
@@ -1277,9 +1280,8 @@ async function saveCustomerForm(id) {
 function viewCustomerForm(id, phase, kind) {
   const c = id === 'new' ? { '国': 'JP', '通貨': 'JPY', '支払サイト日数': 30, 'フェーズ': phase || '', '区分': kind || '' } : Object.assign({}, D.cMap[id] || {}, { 'フェーズ': phaseOf(D.cMap[id] || {}) });
   const f = (k, label, type) => '<label>' + label + '<input data-f="' + k + '" type="' + (type || 'text') + '" value="' + esc(c[k]) + '"></label>';
-  const ctry = COUNTRIES.indexOf(c['国']) < 0 && c['国'] ? COUNTRIES.concat([c['国']]) : COUNTRIES;
   return top(id === 'new' ? '取引先を追加' : '取引先を編集', { back: true }) + '<main class="view" style="gap:12px"><section class="card pad form" id="cform">' + f('取引先名', '取引先名') +
-    '<div class="two"><label>国<select data-f="国" id="cf_country">' + ctry.map((x) => '<option' + (x === c['国'] ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label><label>通貨<select data-f="通貨" id="cf_cur">' + ['JPY', 'EUR'].map((x) => '<option' + (x === c['通貨'] ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label></div>' +
+    '<div class="two"><label>国<select data-f="国" id="cf_country">' + countryOpts(c['国']) + '</select></label><label>通貨<select data-f="通貨" id="cf_cur">' + ['JPY', 'EUR'].map((x) => '<option' + (x === c['通貨'] ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label></div>' +
     '<label>帳合先（請求書の宛先。ない場合は空欄）<select data-f="帳合先" id="cf_bill"><option value="">なし（この取引先に直接請求）</option><option value="__new">＋ 新しい帳合先を登録</option>' +
     D.customers.filter((x) => x['取引先ID'] !== id && !x.bill).sort((a, b) => (a['取引先名'] || '').localeCompare(b['取引先名'] || '', 'ja')).map((x) => '<option value="' + esc(x['取引先ID']) + '"' + (x['取引先ID'] === (c['帳合先'] || '') ? ' selected' : '') + '>' + esc(custLabel(x)) + '</option>').join('') + '</select></label>' +
     newBillForm(c) +
