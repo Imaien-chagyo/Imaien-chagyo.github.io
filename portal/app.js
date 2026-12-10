@@ -1242,14 +1242,47 @@ function viewCustomer(id) {
     (os.length ? '<div class="note">受注がある取引先は削除できません。先に受注を削除してください。</div>' : kids.length ? '<div class="note">帳合先として使われている取引先は削除できません。</div>' : '<button class="btn danger" data-act="delcust" data-id="' + esc(id) + '">この取引先を削除</button>') + '</main>';
 }
 const COUNTRIES = ['JP', 'AT', 'DE', 'NL', 'IT', 'FR', 'CZ', 'SK', 'SI', 'HU', 'GB', 'US', 'AE', 'DO'];
+/** 取引先の画面の中で、新しい帳合先を取引先マスタに登録するための入力欄（帳合先で「＋ 新しい帳合先を登録」を選んだときに出す） */
+function newBillForm(c) {
+  const g = (id, label, type, ph) => '<label>' + label + '<input id="' + id + '" type="' + (type || 'text') + '"' + (ph ? ' placeholder="' + ph + '"' : '') + '></label>';
+  return '<div class="subform hidden" id="cf_newbill"><b>新しい帳合先（取引先マスタにも登録されます）</b>' +
+    '<div class="note">この取引先の受注の請求書は、帳合先の宛名で出します。支払期日も帳合先の支払条件で決まります。</div>' +
+    g('nb_name', '帳合先の名前', 'text', '例：Bonchi') +
+    '<div class="two"><label>国<select id="nb_country">' + COUNTRIES.map((x) => '<option' + (x === (c['国'] || 'JP') ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label><label>通貨<select id="nb_cur">' + ['JPY', 'EUR'].map((x) => '<option' + (x === (c['通貨'] || 'JPY') ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label></div>' +
+    '<div class="two"><label>区分<select id="nb_kind">' + ['卸', 'カフェ', '小売', 'その他', ''].map((x) => '<option value="' + x + '">' + (x || '未設定') + '</option>').join('') + '</select></label><span></span></div>' +
+    '<div class="two"><label>支払条件<select id="nb_pay"><option value="">翌月末払い（請求日の翌月末）</option><option value="日数指定">請求日から日数で決める</option></select></label><label>日数（日数で決める場合）<input id="nb_days" type="number" inputmode="numeric" value="30" disabled></label></div>' +
+    g('nb_contact', '先方の担当者') + '<div class="two">' + g('nb_mail', 'メール（請求書の送り先）', 'email') + g('nb_tel', '電話', 'tel') + '</div>' + g('nb_addr', '住所（請求書の宛先）') + '</div>';
+}
+async function saveCustomerForm(id) {
+  const v = formVals('#cform');
+  if (!v['取引先名']) { alert('取引先名を入力してください'); return; }
+  if (id !== 'new') v['取引先ID'] = id;
+  if (v['帳合先'] === '__new') {
+    const name = val('nb_name').trim();
+    if (!name) { alert('新しい帳合先の名前を入力してください'); return; }
+    if (D.customers.some((c) => (c['取引先名'] || '').trim() === name) && !confirm('「' + name + '」という取引先はすでにあります。別の取引先として新しく登録しますか（既存の取引先を使う場合は「キャンセル」を押して、帳合先の一覧から選んでください）')) return;
+    const nb = { '取引先名': name, '国': val('nb_country'), '通貨': val('nb_cur'), '区分': val('nb_kind'), '支払条件': val('nb_pay'), '支払サイト日数': Number(val('nb_days')) || 30, '担当者名': val('nb_contact').trim(), 'メール': val('nb_mail').trim(), '電話': val('nb_tel').trim(), '住所': val('nb_addr').trim(), 'フェーズ': '取引中', 'メモ': '帳合先として「' + v['取引先名'] + '」の画面から登録' };
+    const before0 = new Set(D.customers.map((c) => c['取引先ID']));
+    if (!(await write('saveCustomer', nb, null, '帳合先を登録しています…'))) return;
+    const created = D.customers.find((c) => !before0.has(c['取引先ID']));
+    if (!created) { alert('帳合先を登録しましたが、見つけられませんでした。帳合先の一覧から選び直して保存してください'); render(); return; }
+    v['帳合先'] = created['取引先ID'];
+  }
+  const before = new Set(D.customers.map((c) => c['取引先ID']));
+  if (await write('saveCustomer', v, '保存しました')) {
+    const n = id !== 'new' ? D.cMap[id] : D.customers.find((c) => !before.has(c['取引先ID']));
+    go(n ? '#/customer/' + encodeURIComponent(n['取引先ID']) : '#/sales');
+  }
+}
 function viewCustomerForm(id, phase, kind) {
   const c = id === 'new' ? { '国': 'JP', '通貨': 'JPY', '支払サイト日数': 30, 'フェーズ': phase || '', '区分': kind || '' } : Object.assign({}, D.cMap[id] || {}, { 'フェーズ': phaseOf(D.cMap[id] || {}) });
   const f = (k, label, type) => '<label>' + label + '<input data-f="' + k + '" type="' + (type || 'text') + '" value="' + esc(c[k]) + '"></label>';
   const ctry = COUNTRIES.indexOf(c['国']) < 0 && c['国'] ? COUNTRIES.concat([c['国']]) : COUNTRIES;
   return top(id === 'new' ? '取引先を追加' : '取引先を編集', { back: true }) + '<main class="view" style="gap:12px"><section class="card pad form" id="cform">' + f('取引先名', '取引先名') +
     '<div class="two"><label>国<select data-f="国" id="cf_country">' + ctry.map((x) => '<option' + (x === c['国'] ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label><label>通貨<select data-f="通貨" id="cf_cur">' + ['JPY', 'EUR'].map((x) => '<option' + (x === c['通貨'] ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label></div>' +
-    '<label>帳合先（請求書の宛先。ない場合は空欄）<select data-f="帳合先"><option value="">なし（この取引先に直接請求）</option>' +
+    '<label>帳合先（請求書の宛先。ない場合は空欄）<select data-f="帳合先" id="cf_bill"><option value="">なし（この取引先に直接請求）</option><option value="__new">＋ 新しい帳合先を登録</option>' +
     D.customers.filter((x) => x['取引先ID'] !== id && !x.bill).sort((a, b) => (a['取引先名'] || '').localeCompare(b['取引先名'] || '', 'ja')).map((x) => '<option value="' + esc(x['取引先ID']) + '"' + (x['取引先ID'] === (c['帳合先'] || '') ? ' selected' : '') + '>' + esc(custLabel(x)) + '</option>').join('') + '</select></label>' +
+    newBillForm(c) +
     '<label>営業のフェーズ<select data-f="フェーズ">' + [''].concat(PHASES).map((x) => '<option value="' + x + '"' + (x === (c['フェーズ'] || '') ? ' selected' : '') + '>' + (x || '未設定') + '</option>').join('') + '</select></label>' +
     '<div class="two"><label>区分<select data-f="区分">' + ['', 'カフェ', '卸', '小売', '個人', 'その他'].map((x) => '<option value="' + x + '"' + (x === (c['区分'] || '') ? ' selected' : '') + '>' + (x || '未設定') + '</option>').join('') + '</select></label><span></span></div>' + payFields(c['支払条件'] || '', c['支払サイト日数'], 'data-f') +
     f('担当者名', '先方の担当者') + '<div class="two">' + f('メール', 'メール', 'email') + f('電話', '電話', 'tel') + '</div>' + f('住所', '住所') +
@@ -2194,7 +2227,7 @@ document.addEventListener('click', async (ev) => {
     case 'addline': { const w = document.getElementById('oe_lines') || document.getElementById('of_lines'); w.insertAdjacentHTML('beforeend', lineHtml(w.children.length)); updOrderForm(); break; }
     case 'rmline': { const w = el.closest('#oe_lines, #of_lines'); if (w && w.children.length > 1) el.closest('.line-item').remove(); updOrderForm(); break; }
     case 'createorder': await createOrder(); break;
-    case 'savecust': { const v = formVals('#cform'); if (!v['取引先名']) { alert('取引先名を入力してください'); break; } if (id !== 'new') v['取引先ID'] = id; const before = new Set(D.customers.map((c) => c['取引先ID'])); if (await write('saveCustomer', v, '保存しました')) { const n = id !== 'new' ? D.cMap[id] : D.customers.find((c) => !before.has(c['取引先ID'])); go(n ? '#/customer/' + encodeURIComponent(n['取引先ID']) : '#/sales'); } break; }
+    case 'savecust': await saveCustomerForm(id); break;
     case 'savesup': { const v = formVals('#supform'); if (!v['仕入先名']) { alert('仕入先名を入力してください'); break; } if (id !== 'new') v['仕入先ID'] = id; if (await write('saveSupplier', v, '保存しました')) go('#/suppliers'); break; }
     case 'delsup': if (confirm('この仕入先を削除しますか。元に戻せません')) { if (await write('deleteSupplier', { id }, '削除しました')) go('#/suppliers'); } break;
     case 'saveprod': { const v = formVals('#pform'); if (!v['商品名']) { alert('商品名を入力してください'); break; } if (id !== 'new') v['商品ID'] = id; { const n = num(v['基準数量']) > 0 ? num(v['基準数量']) : 1; if (v['基準数量'] !== '' && !(num(v['基準数量']) > 0)) { alert('数量は0より大きい数を入力してください'); break; } ['標準単価（円）', '標準単価（ユーロ）', '仕入単価', '小売単価（円）'].forEach((k) => { if (v[k] !== '' && v[k] != null) v[k] = num(v[k]) / n; }); const tr = tierRows().filter((t) => t.min !== '' || t.jpy !== '' || t.eur !== ''); if (tr.some((t) => !(num(t.min) > 0) || (t.jpy === '' && t.eur === ''))) { alert('ロット価格の段には、数量と単価（円かユーロ）を入れてください。使わない段は × で消してください'); break; } v.tiers = tr.map((t) => ({ min: num(t.min), jpy: t.jpy === '' ? '' : num(t.jpy) / n, eur: t.eur === '' ? '' : num(t.eur) / n, memo: t.memo })); } v.bom = bomRows(); if (v.bom.length) delete v['仕入単価']; if (await write('saveProduct', v, '保存しました')) go('#/products'); break; }
@@ -2276,6 +2309,9 @@ document.addEventListener('change', (ev) => {
   if (t.id === 'order_sort') { ui.orderSort = t.value; try { localStorage.setItem('ip_order_sort', t.value); } catch (e) {} document.getElementById('olist').innerHTML = orderListHtml(); return; }
   if (t.id === 'cust_bill') { ui.custBill = t.value; document.getElementById('clist').innerHTML = custListHtml(); return; }
   if (t.id === 'tk_loc') { go('#/stocktake?l=' + encodeURIComponent(t.value)); return; }
+  if (t.id === 'cf_bill') { document.getElementById('cf_newbill').classList.toggle('hidden', t.value !== '__new'); if (t.value === '__new') { const nm = document.getElementById('nb_name'); if (nm) nm.focus(); } return; }
+  if (t.id === 'nb_pay') { document.getElementById('nb_days').disabled = t.value !== '日数指定'; return; }
+  if (t.id === 'nb_country') { document.getElementById('nb_cur').value = t.value === 'JP' ? 'JPY' : 'EUR'; return; }
   if (t.id === 'of_c') onCustChange();
   else if (t.classList && t.classList.contains('l_p')) { setLinePrice(t.closest('.line-item')); updOrderForm(); }
   else if (t.id === 'of_plan') updOrderForm();
