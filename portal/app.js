@@ -285,7 +285,7 @@ function payFields(cur, days, prefix) {
 function supLabel(x) { return x ? x['仕入先名'] + (x['産地'] ? '（' + x['産地'] + '）' : '') : ''; }
 function supName(id) { return supLabel(D && D.supMap[id]); }
 function unitOf(pid) { return (D.pMap[pid] || {})['単位'] || ''; }
-function custLabel(c) { return (c['取引先名'] || '') + (c['国'] && c['国'] !== 'JP' ? '（' + c['国'] + '）' : ''); }
+function custLabel(c) { return (c['取引先名'] || '') + (c['国'] && c['国'] !== 'JP' ? '（' + countryName(c['国']).replace(/（.*）$/, '') + '）' : ''); }
 function phaseOf(c) { if (c['フェーズ']) return String(c['フェーズ']); const m = /フェーズ: ([^、\n]+)/.exec(c['メモ'] || ''); return m ? m[1].trim() : ''; }
 /* 会計年度は2月から翌1月 */
 const FY_START_MONTH = 2;
@@ -1226,7 +1226,7 @@ function viewCustomer(id) {
   if (!c) return top('取引先', { back: true }) + '<main class="view"><div class="empty">取引先が見つかりません</div></main>';
   const s = custStats(c); const os = D.orders.filter((o) => o['取引先'] === id);
   const kids = D.customers.filter((x) => x['帳合先'] === id && x.bill);
-  const kv = [['帳合先', c.bill ? '<a href="#/customer/' + encodeURIComponent(c['帳合先']) + '">' + esc(c.bill['取引先名']) + '</a>' : ''], ['請求書の宛先', c.bill ? c.bill['取引先名'] + '（帳合先）' : ''], ['国', c['国']], ['区分', c['区分']], ['担当者', c['担当者名']], ['メール', c['メール'] ? '<a href="mailto:' + esc(c['メール']) + '">' + esc(c['メール']) + '</a>' : ''], ['電話', c['電話'] ? '<a href="tel:' + esc(c['電話']) + '">' + esc(c['電話']) + '</a>' : ''], ['住所', c['住所']], ['通貨', c['通貨']], ['支払条件', payLabel(c) + (c.bill ? '（帳合先の条件）' : '')], ['請求書', c['国'] && c['国'] !== 'JP' ? '英語' : '日本語']];
+  const kv = [['帳合先', c.bill ? '<a href="#/customer/' + encodeURIComponent(c['帳合先']) + '">' + esc(c.bill['取引先名']) + '</a>' : ''], ['請求書の宛先', c.bill ? c.bill['取引先名'] + '（帳合先）' : ''], ['国', countryName(c['国'])], ['区分', c['区分']], ['担当者', c['担当者名']], ['メール', c['メール'] ? '<a href="mailto:' + esc(c['メール']) + '">' + esc(c['メール']) + '</a>' : ''], ['電話', c['電話'] ? '<a href="tel:' + esc(c['電話']) + '">' + esc(c['電話']) + '</a>' : ''], ['住所', c['住所']], ['通貨', c['通貨']], ['支払条件', payLabel(c) + (c.bill ? '（帳合先の条件）' : '')], ['請求書', c['国'] && c['国'] !== 'JP' ? '英語' : '日本語']];
   return top(c['取引先名'] || '取引先', { back: true }) + '<main class="view" style="gap:12px">' +
     '<section class="kpis"><div class="kpi"><span>今年度の売上</span><b>' + man(s.fy) + '</b></div><div class="kpi"><span>入金待ち</span><b' + (s.unpaid ? ' style="color:var(--red)"' : '') + '>' + yen(s.unpaid) + '</b></div><div class="kpi"><span>受注件数</span><b>' + s.n + '件</b></div></section>' +
     '<div class="btns"><button class="btn primary" data-act="open" data-href="#/new-order?c=' + encodeURIComponent(id) + '">受注を登録</button><button class="btn" data-act="open" data-href="#/customer-edit/' + encodeURIComponent(id) + '">情報を編集</button></div>' +
@@ -1242,9 +1242,14 @@ function viewCustomer(id) {
     (os.length ? '<div class="note">受注がある取引先は削除できません。先に受注を削除してください。</div>' : kids.length ? '<div class="note">帳合先として使われている取引先は削除できません。</div>' : '<button class="btn danger" data-act="delcust" data-id="' + esc(id) + '">この取引先を削除</button>') + '</main>';
 }
 const COUNTRIES = ['JP', 'AT', 'DE', 'NL', 'BE', 'IT', 'FR', 'ES', 'CZ', 'SK', 'SI', 'HU', 'PL', 'SE', 'DK', 'CH', 'GB', 'US', 'CA', 'AE', 'SA', 'QA', 'SG', 'HK', 'TW', 'KR', 'CN', 'TH', 'AU', 'DO'];
-const COUNTRY_JA = { JP: '日本', AT: 'オーストリア', DE: 'ドイツ', NL: 'オランダ', BE: 'ベルギー', IT: 'イタリア', FR: 'フランス', ES: 'スペイン', CZ: 'チェコ', SK: 'スロバキア', SI: 'スロベニア', HU: 'ハンガリー', PL: 'ポーランド', SE: 'スウェーデン', DK: 'デンマーク', CH: 'スイス', GB: 'イギリス', US: 'アメリカ', CA: 'カナダ', AE: 'アラブ首長国連邦（UAE、ドバイ・アブダビ）', SA: 'サウジアラビア', QA: 'カタール', SG: 'シンガポール', HK: '香港', TW: '台湾', KR: '韓国', CN: '中国', TH: 'タイ', AU: 'オーストラリア', DO: 'ドミニカ共和国' };
-/** 国の選択肢。値は2文字のコード、表示は「コード 国名」 */
-function countryOpts(sel) { const list = sel && COUNTRIES.indexOf(sel) < 0 ? COUNTRIES.concat([sel]) : COUNTRIES; return list.map((x) => '<option value="' + esc(x) + '"' + (x === sel ? ' selected' : '') + '>' + esc(x) + (COUNTRY_JA[x] ? ' ' + COUNTRY_JA[x] : '') + '</option>').join(''); }
+const COUNTRY_JA = { JP: '日本', AT: 'オーストリア', DE: 'ドイツ', NL: 'オランダ', BE: 'ベルギー', IT: 'イタリア', FR: 'フランス', ES: 'スペイン', CZ: 'チェコ', SK: 'スロバキア', SI: 'スロベニア', HU: 'ハンガリー', PL: 'ポーランド', SE: 'スウェーデン', DK: 'デンマーク', CH: 'スイス', GB: 'イギリス', US: 'アメリカ', CA: 'カナダ', AE: 'アラブ首長国連邦（UAE）', SA: 'サウジアラビア', QA: 'カタール', SG: 'シンガポール', HK: '香港', TW: '台湾', KR: '韓国', CN: '中国', TH: 'タイ', AU: 'オーストラリア', DO: 'ドミニカ共和国' };
+/** 国名（画面の表示用）。データは2文字のコードのまま持つ */
+function countryName(code) { return code ? (COUNTRY_JA[code] || code) : ''; }
+/** 国の選択肢。値は2文字のコード、表示は国名。日本を先頭に、ほかは五十音順 */
+function countryOpts(sel) {
+  const list = (sel && COUNTRIES.indexOf(sel) < 0 ? COUNTRIES.concat([sel]) : COUNTRIES).filter((x) => x !== 'JP').sort((a, b) => countryName(a).localeCompare(countryName(b), 'ja'));
+  return ['JP'].concat(list).map((x) => '<option value="' + esc(x) + '"' + (x === sel ? ' selected' : '') + '>' + esc(countryName(x)) + '</option>').join('');
+}
 /** 取引先の画面の中で、新しい帳合先を取引先マスタに登録するための入力欄（帳合先で「＋ 新しい帳合先を登録」を選んだときに出す） */
 function newBillForm(c) {
   const g = (id, label, type, ph) => '<label>' + label + '<input id="' + id + '" type="' + (type || 'text') + '"' + (ph ? ' placeholder="' + ph + '"' : '') + '></label>';
