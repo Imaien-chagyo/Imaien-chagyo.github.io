@@ -386,7 +386,12 @@ function isOverseas(o) { return (o.c['国'] && o.c['国'] !== 'JP') || o['通貨
 function salesSplit() { const r = {}; D.orders.forEach((o) => { if (!o.cancel && o['請求日']) { const k = o['請求日'].slice(0, 7); const x = r[k] || (r[k] = { jp: 0, os: 0 }); if (isOverseas(o)) x.os += o.yen; else x.jp += o.yen; } }); return r; }
 function shiftMonth(k, n) { let y = +k.slice(0, 4), m = +k.slice(5, 7) + n; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return y + '-' + String(m).padStart(2, '0'); }
 function pctLabel(cur, prev, label) { if (!prev) return '前年のデータはありません'; const p = Math.round((cur / prev - 1) * 100); return label + ' <span class="' + (p >= 0 ? 'up' : 'down') + '">' + (p >= 0 ? '+' : '') + p + '%</span>'; }
+/** 産地から直接お客さまへ送る受注（在庫から減らさない）。発注の入荷先にも使い、その場合は在庫に入れない */
+const DIRECT = '産地直送';
+function shipFromOpts(sel) { return CONFIG.LOCATIONS.concat([DIRECT]).map((l) => '<option value="' + esc(l) + '"' + (l === sel ? ' selected' : '') + '>' + esc(l === DIRECT ? '産地直送（在庫から減らさない）' : l) + '</option>').join(''); }
+function recvToOpts(sel) { return CONFIG.LOCATIONS.concat([DIRECT]).map((l) => '<option value="' + esc(l) + '"' + (l === sel ? ' selected' : '') + '>' + esc(l === DIRECT ? '産地直送（在庫に入れない）' : l) + '</option>').join(''); }
 function shortageOf(o) {
+  if (o['出荷元'] === DIRECT) return [];
   const loc = o['出荷元']; const need = {};
   o.lines.forEach((l) => { if (isStockItem(D.pMap[l['商品']])) need[l['商品']] = (need[l['商品']] || 0) + num(l['数量']); });
   return Object.keys(need).filter((pid) => { const g = D.sMap[pid + '|' + loc]; return (g ? g.qty : 0) < need[pid]; });
@@ -638,7 +643,7 @@ function viewOrder(id) {
   if (cur === 'EUR') kv.push(['為替レート', o['為替レート'] ? esc(o['為替レート']) + ' 円/ユーロ' : '—']);
   kv.push(['支払期日', ymd(o['支払期日'])], ['入金日', ymd(o['入金日'])], ['入金額', o['入金額'] !== '' && o['入金額'] != null ? money(o['入金額'], cur) : '—'], ['登録者', esc(o['登録者'] || '—')]);
   const lines = o.lines.map((l) => { const p = D.pMap[l['商品']] || {}; return '<tr><td>' + esc(p['商品名'] || l['商品']) + '</td><td class="r">' + qtyFmt(l['数量']) + esc(p['単位'] || '') + ' × ' + money(l['単価'], cur) + '</td><td class="r">' + money(num(l['数量']) * num(l['単価']), cur) + '</td></tr>'; }).join('');
-  const editForm = ui.edit ? orderLinesEditor(o) + '<section class="card pad form"><b style="font-size:14px">日付・出荷元・メモ</b><div class="two"><label>出荷予定日<input type="date" id="e_plan" value="' + esc(o['出荷予定日']) + '"></label><label>出荷元<select id="e_from">' + CONFIG.LOCATIONS.map((l) => '<option' + (l === o['出荷元'] ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></label></div>' +
+  const editForm = ui.edit ? orderLinesEditor(o) + '<section class="card pad form"><b style="font-size:14px">日付・出荷元・メモ</b><div class="two"><label>出荷予定日<input type="date" id="e_plan" value="' + esc(o['出荷予定日']) + '"></label><label>出荷元<select id="e_from">' + shipFromOpts(o['出荷元']) + '</select></label></div>' +
     '<div class="two"><label>追跡番号<input id="e_track" value="' + esc(o['追跡番号']) + '"></label><label>支払期日<input type="date" id="e_due" value="' + esc(o['支払期日']) + '"></label></div><label>メモ<textarea id="e_memo">' + esc(o['メモ']) + '</textarea></label>' +
     '<div class="btns"><button class="btn ghost" data-act="editoff">やめる</button><button class="btn primary" data-act="saveorder" data-id="' + esc(id) + '">保存する</button></div></section>' : '';
   ui.editOrderId = ui.edit ? id : null;
@@ -696,11 +701,12 @@ async function draftInvoiceMail(id) {
 }
 function shipStockNote(o) {
   const loc = o['出荷元'];
+  if (loc === DIRECT) return '<div class="note">産地直送の受注です。出荷を記録しても、在庫は減りません。</div>';
   const need = {}; o.lines.forEach((l) => { if (isStockItem(D.pMap[l['商品']])) need[l['商品']] = (need[l['商品']] || 0) + num(l['数量']); });
   const ids = Object.keys(need); if (!ids.length) return '';
   const short = ids.filter((pid) => { const g = D.sMap[pid + '|' + loc]; return (g ? g.qty : 0) < need[pid]; });
   return '<div class="note">出荷すると、' + esc(loc) + ' の在庫から自動で差し引きます。</div>' +
-    (short.length ? '<div class="warnbox">' + short.map((pid) => { const g = D.sMap[pid + '|' + loc]; return esc((D.pMap[pid] || {})['商品名']) + '：' + esc(loc) + 'の在庫 ' + qtyFmt(g ? g.qty : 0) + unitOf(pid) + '（必要 ' + qtyFmt(need[pid]) + unitOf(pid) + '）'; }).join('<br>') + '<br>在庫が足りません。出荷元を確認してください。</div>' : '');
+    (short.length ? '<div class="warnbox">' + short.map((pid) => { const g = D.sMap[pid + '|' + loc]; return esc((D.pMap[pid] || {})['商品名']) + '：' + esc(loc) + 'の在庫 ' + qtyFmt(g ? g.qty : 0) + unitOf(pid) + '（必要 ' + qtyFmt(need[pid]) + unitOf(pid) + '）'; }).join('<br>') + '<br>在庫が足りません。このまま出荷を記録すると、足りない分は「ロットなし」の在庫がマイナスになります。産地から直接送った場合は、下の「内容を編集」で出荷元を「産地直送」に変えてから記録してください。</div>' : '');
 }
 
 /* ---------- 受注の明細の編集 ---------- */
@@ -770,7 +776,7 @@ function viewOrderForm(cid) {
     '<label>先方の担当者・メール（任意）<input id="nc_contact" placeholder="例：山田さん yamada@example.com"></label></div>' +
     '<div id="of_lines" style="display:flex;flex-direction:column;gap:10px"></div><button class="btn ghost" data-act="addline" style="min-height:40px">＋ 商品を追加</button>' +
     '<div class="sumbox"><span class="note" id="of_curnote">合計（税込）</span><b id="of_total">¥0</b></div><div class="note">単価は税抜で入れてください。消費税は商品マスタの税率で計算します（海外の取引先は免税）。</div>' +
-    '<div class="two"><label>出荷予定日<input type="date" id="of_plan" value="' + addDays(todayStr(), 3) + '"></label><label>出荷元<select id="of_from">' + CONFIG.LOCATIONS.map((l) => '<option>' + l + '</option>').join('') + '</select></label></div>' +
+    '<div class="two"><label>出荷予定日<input type="date" id="of_plan" value="' + addDays(todayStr(), 3) + '"></label><label>出荷元<select id="of_from">' + shipFromOpts(CONFIG.LOCATIONS[0]) + '</select></label></div>' +
     '<label>メモ（任意）<textarea id="of_memo" placeholder="納品先、条件など"></textarea></label></section>' +
     '<div class="infobox" id="of_preview"></div><button class="btn primary" data-act="createorder">登録する</button></main>';
 }
@@ -915,8 +921,8 @@ function viewPO(id) {
       return '<div class="recv-row" data-line="' + esc(l['明細ID']) + '"><div><b>' + esc(p['商品名'] || l['商品']) + '</b><div class="note">発注 ' + qtyFmt(l['数量']) + esc(p['単位'] || '') + (st ? '' : '・在庫管理しない商品') + '</div></div>' +
         '<label>入荷数量<input class="r_q" type="number" step="any" inputmode="decimal" value="' + num(l['数量']) + '"></label>' +
         (st ? '<label>ロット（任意）<input class="r_lot" placeholder="例：2612-A"></label><label>賞味期限（任意）<input class="r_exp" type="date"></label>' : '<span></span><span></span>') + '</div>'; }).join('');
-    actionHtml = '<div class="inline-form form"><b style="font-size:14px">入荷を記録（検品）</b><div class="two"><label>入荷日<input type="date" id="f_date" value="' + t + '"></label><label>入荷先<select id="f_loc">' + locOpts(x['入荷先'] || CONFIG.LOCATIONS[0]) + '</select></label></div>' +
-      '<div class="note">届いた数量を数え、発注と違うときは入荷数量を書き換えてください。在庫管理する商品は、入荷先の在庫に仕入単価つきで入庫します。支払期日は入荷日の翌月末になります（あとで変更できます）。</div>' +
+    actionHtml = '<div class="inline-form form"><b style="font-size:14px">入荷を記録（検品）</b><div class="two"><label>入荷日<input type="date" id="f_date" value="' + t + '"></label><label>入荷先<select id="f_loc">' + recvToOpts(x['入荷先'] || CONFIG.LOCATIONS[0]) + '</select></label></div>' +
+      '<div class="note">届いた数量を数え、発注と違うときは入荷数量を書き換えてください。在庫管理する商品は、入荷先の在庫に仕入単価つきで入庫します（入荷先が「産地直送」のときは在庫に入れません）。支払期日は入荷日の翌月末になります（あとで変更できます）。</div>' +
       '<div class="recv">' + rows + '</div><button class="btn primary" data-act="poreceive" data-id="' + esc(id) + '">入荷を記録する</button></div>';
   }
   if (!x.cancel && x.status === 'unpaid') actionHtml = '<div class="inline-form form"><b style="font-size:14px">支払を記録</b><div class="two"><label>支払日<input type="date" id="f_date" value="' + t + '"></label><label>支払額（円、税込）<input type="number" step="any" inputmode="decimal" id="f_amount" value="' + poTaxIncl(x, true) + '"></label></div>' +
@@ -928,7 +934,7 @@ function viewPO(id) {
     return '<tr><td>' + esc(p['商品名'] || l['商品']) + (recvd ? '<div class="note">入荷 ' + qtyFmt(rq) + u + (rq !== num(l['数量']) ? '（発注と差あり）' : '') + (l['ロット'] ? '・ロット ' + esc(l['ロット']) : '') + (l['賞味期限'] ? '・賞味期限 ' + ymd(l['賞味期限']) : '') + '</div>' : '') + '</td><td class="r">' + qtyFmt(l['数量']) + esc(u) + ' × ' + yen(l['単価']) + '</td><td class="r">' + yen(num(l['数量']) * num(l['単価'])) + '</td></tr>'; }).join('');
   const undo = { unpaid: 'receive', done: 'payment' }[x.status];
   const kv = [['仕入先', '<a href="#/supplier-edit/' + encodeURIComponent(x['仕入先']) + '">' + esc(x.sup['仕入先名']) + '</a>'], ['発注日', ymd(x['発注日'])], ['入荷先', esc(x['入荷先'] || '—')], ['入荷予定日', ymd(x['入荷予定日'])], ['入荷日', ymd(x['入荷日'])], ['支払期日', ymd(x['支払期日'])], ['支払日', ymd(x['支払日'])], ['支払額', x['支払額'] !== '' && x['支払額'] != null ? yen(x['支払額']) : '—'], ['登録者', esc(x['登録者'] || '—')]];
-  const editForm = ui.edit ? '<section class="card pad form"><b style="font-size:14px">内容を編集</b><div class="two"><label>入荷予定日<input type="date" id="e_plan" value="' + esc(x['入荷予定日']) + '"></label><label>入荷先<select id="e_loc">' + locOpts(x['入荷先']) + '</select></label></div>' +
+  const editForm = ui.edit ? '<section class="card pad form"><b style="font-size:14px">内容を編集</b><div class="two"><label>入荷予定日<input type="date" id="e_plan" value="' + esc(x['入荷予定日']) + '"></label><label>入荷先<select id="e_loc">' + recvToOpts(x['入荷先']) + '</select></label></div>' +
     '<label>支払期日<input type="date" id="e_due" value="' + esc(x['支払期日']) + '"></label><label>メモ<textarea id="e_memo">' + esc(x['メモ']) + '</textarea></label>' +
     '<div class="btns"><button class="btn ghost" data-act="editoff">やめる</button><button class="btn primary" data-act="savepo" data-id="' + esc(id) + '">保存する</button></div></section>' : '';
   return top(x.no + '　' + x.sup['仕入先名'], { back: true }) + '<main class="view" style="gap:12px">' +
@@ -956,7 +962,7 @@ function viewPOForm(q) {
     '<label>仕入先<select id="po_s"><option value="">選んでください</option>' + sups.map((x) => '<option value="' + esc(x['仕入先ID']) + '"' + (x['仕入先ID'] === sid ? ' selected' : '') + '>' + esc(supLabel(x)) + '</option>').join('') + '</select></label>' +
     '<div id="po_lines" style="display:flex;flex-direction:column;gap:10px">' + poLineHtml(pid) + '</div><button class="btn ghost" data-act="addpoline" style="min-height:40px">＋ 商品を追加</button>' +
     '<div class="sumbox"><span class="note" id="po_note">合計（税込）</span><b id="po_total">¥0</b></div><div class="note">単価は税抜で入れてください。消費税は商品マスタの税率で計算します。</div>' +
-    '<div class="two"><label>入荷予定日<input type="date" id="po_plan" value="' + addDays(todayStr(), 7) + '"></label><label>入荷先<select id="po_loc">' + CONFIG.LOCATIONS.map((l) => '<option' + (l === loc ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></label></div>' +
+    '<div class="two"><label>入荷予定日<input type="date" id="po_plan" value="' + addDays(todayStr(), 7) + '"></label><label>入荷先<select id="po_loc">' + recvToOpts(loc) + '</select></label></div>' +
     '<label>メモ（任意）<textarea id="po_memo" placeholder="発注の方法（電話、メール）、条件など"></textarea></label></section>' +
     '<div class="infobox" id="po_info"></div><button class="btn primary" data-act="createpo">登録する</button></main>';
 }
@@ -2203,7 +2209,8 @@ document.addEventListener('click', async (ev) => {
     }
     case 'editon': ui.edit = true; render(); break;
     case 'editoff': ui.edit = false; render(); break;
-    case 'ship': await write('recordShip', { id, date: val('f_date'), tracking: val('f_track') }, '出荷を記録しました'); break;
+    case 'ship': { const so = D.orders.find((x) => x['受注ID'] === id); const sh = so ? shortageOf(so) : []; if (sh.length && !confirm(so['出荷元'] + ' の在庫が足りない商品があります（' + sh.map((pid) => (D.pMap[pid] || {})['商品名']).join('、') + '）。このまま出荷を記録すると、在庫がマイナスになります。記録しますか（産地から直接送った場合は「キャンセル」を押し、出荷元を「産地直送」に変えてください）')) break; }
+      await write('recordShip', { id, date: val('f_date'), tracking: val('f_track') }, '出荷を記録しました'); break;
     case 'invoice': await write('recordInvoice', { id, date: val('f_date') }, '請求を記録し、請求書PDFを作りました', '請求書を作っています…'); break;
     case 'invissue': if (!el.dataset.re || confirm('今の受注の内容で請求書を作り直します。請求番号は同じで、版が1つ上がります')) await write('issueInvoice', { id }, '請求書PDFを作りました', '請求書を作っています…'); break;
     case 'invpdf': await openInvoicePdf(id); break;
