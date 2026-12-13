@@ -235,7 +235,13 @@ function buildStock(d) {
       .sort((a, b) => (a.exp || '9999').localeCompare(b.exp || '9999'));
     g.low = g.safe > 0 && g.qty < g.safe;
     g.std = costOf(g.p); g.sup = d.supMap[g.p['仕入先']] || null;
-    g.value = g.lotList.reduce((s, l) => s + Math.max(l.qty, 0) * (l.cost != null ? l.cost : (g.std || 0)), 0);
+    // ロットごとに 数量×単価。単価は入荷時の単価、なければ商品マスタの仕入単価。
+    // 帳簿でマイナスのロット（在庫不足のまま出荷した分など）があるときは、その分を差し引いて実際の数量に合わせる
+    let posQty = 0, raw = 0;
+    g.lotList.forEach((l) => { l.src = l.cost != null ? 'lot' : (g.std ? 'std' : 'none'); l.unit = l.cost != null ? l.cost : (g.std || 0); if (l.qty > 0) { posQty += l.qty; raw += l.qty * l.unit; } });
+    g.negQty = r3(g.lotList.filter((l) => l.qty < 0).reduce((s, l) => s + l.qty, 0));
+    g.rawValue = raw;
+    g.value = posQty > 0 && g.qty < posQty ? raw * Math.max(g.qty, 0) / posQty : raw;
     g.unit = g.qty > 0 ? g.value / g.qty : (g.std || 0);
     g.expiring = g.lotList.filter((l) => l.qty > 0 && l.exp && dayDiff(l.exp) <= 90);
     return g;
@@ -316,7 +322,7 @@ function tabOf(p) {
   const k = p[0] || '';
   if (/^(order|orders|new-order|po|new-po)$/.test(k)) return 'orders';
   if (/^(sales|customer|customer-edit|project|project-edit)$/.test(k)) return 'sales';
-  if (/^(stock|stock-item|stock-op|stocktake)$/.test(k)) return 'stock';
+  if (/^(stock|stock-item|stock-op|stocktake|stock-value)$/.test(k)) return 'stock';
   if (/^(masters|archive|products|product-edit|suppliers|supplier-edit|materials|material-edit|prices|price|price-edit)$/.test(k)) return 'master';
   if (/^(input|task|task-edit|expenses|expense)$/.test(k)) return 'input';
   return 'dash';
@@ -352,6 +358,7 @@ function render() {
     case 'stock': html = viewStock(); break;
     case 'stock-item': html = viewStockItem(decodeURIComponent(p[1] || '')); break;
     case 'stock-op': html = viewStockOp(p[1] || 'in', r.q); break;
+    case 'stock-value': html = viewStockValue(); break;
     case 'stocktake': html = viewStocktake(r.q.get('l') || CONFIG.LOCATIONS[0]); break;
     case 'masters': html = viewMasters(); break;
     case 'archive': html = viewArchive(); break;
@@ -1362,13 +1369,37 @@ function viewStock() {
   const value = inLoc.reduce((s, g) => s + g.value, 0);
   const noCost = inLoc.filter((g) => g.qty > 0 && !g.unit).length;
   return top('在庫管理', { extra: seg }) + '<main class="view wide" style="gap:12px">' +
-    '<div class="kpis"><div class="kpi"><span>在庫金額（仕入単価）</span><b>' + yen(value) + '</b></div><div class="kpi" style="background:var(--amber-ll)"><span>安全在庫を下回る</span><b style="color:var(--amber)">' + low + '品目</b></div><div class="kpi" style="background:var(--red-bg)"><span>賞味期限90日以内</span><b style="color:var(--red)">' + exp + 'ロット</b></div></div>' +
+    '<div class="kpis"><a class="kpi" href="#/stock-value" style="text-decoration:none;color:inherit"><span>在庫金額（仕入単価、税抜）</span><b>' + yen(value) + '</b><span class="note">内訳を見る ›</span></a><div class="kpi" style="background:var(--amber-ll)"><span>安全在庫を下回る</span><b style="color:var(--amber)">' + low + '品目</b></div><div class="kpi" style="background:var(--red-bg)"><span>賞味期限90日以内</span><b style="color:var(--red)">' + exp + 'ロット</b></div></div>' +
     (noCost ? '<div class="note">仕入単価が未設定の在庫が ' + noCost + '件あり、在庫金額に含まれていません。商品マスタで設定できます。</div>' : '') +
     '<div class="tiles four"><button class="tile" data-act="open" data-href="#/stock-op/in">入庫</button><button class="tile" data-act="open" data-href="#/stock-op/out">出庫</button><button class="tile" data-act="open" data-href="#/stock-op/move">在庫移動</button><button class="tile" data-act="open" data-href="#/stocktake' + (ui.stockLoc !== 'all' ? '?l=' + encodeURIComponent(ui.stockLoc) : '') + '">棚卸</button></div>' +
     '<div class="toolbar"><input class="search" type="search" placeholder="商品名・仕入先で検索" value="' + esc(ui.stockQ) + '" data-input="stockQ">' +
     '<div class="seg light"><button class="' + (ui.stockGroup === 'list' ? 'on' : '') + '" data-act="sgroup" data-v="list">一覧</button><button class="' + (ui.stockGroup === 'sup' ? 'on' : '') + '" data-act="sgroup" data-v="sup">仕入先ごと</button></div></div>' +
     '<div id="slist" style="display:flex;flex-direction:column;gap:12px">' + stockListHtml() + '</div>' +
     '</main>';
+}
+/** 在庫金額の内訳：どの在庫を、どの単価で数えたか */
+function viewStockValue() {
+  const gs = D.stock.filter((g) => g.qty !== 0 || g.lotList.length);
+  const total = gs.reduce((s, g) => s + g.value, 0), rawTotal = gs.reduce((s, g) => s + g.rawValue, 0);
+  const srcOf = (g) => { const pos = g.lotList.filter((l) => l.qty > 0); const k = new Set(pos.map((l) => l.src)); return k.size ? [...k] : ['none']; };
+  const SRC = { lot: '入荷時の単価', std: '商品マスタの仕入単価', none: '単価なし（0円で計算）' };
+  const byStd = gs.filter((g) => g.qty > 0 && srcOf(g).indexOf('std') >= 0), noCost = gs.filter((g) => g.qty > 0 && srcOf(g).indexOf('none') >= 0), neg = gs.filter((g) => g.negQty < 0), minus = gs.filter((g) => g.qty < 0);
+  const rows = gs.slice().sort((a, b) => b.value - a.value).map((g) => {
+    const u = g.p['単位'] || '';
+    const lots = g.lotList.map((l) => '<div class="note">' + esc(lotText(l)) + '：' + qtyFmt(l.qty) + esc(u) + (l.qty > 0 ? ' × ' + yenP(l.unit) + '（' + SRC[l.src] + '）' : '') + '</div>').join('');
+    const warn = [];
+    if (g.negQty < 0) warn.push('帳簿でマイナスのロット ' + qtyFmt(g.negQty) + u + ' を差し引き');
+    if (g.qty < 0) warn.push('在庫がマイナス（0円で計算）');
+    if (g.qty > 0 && srcOf(g).indexOf('none') >= 0) warn.push('単価がないため 0円');
+    return '<tr data-act="open" data-href="#/stock-item/' + encodeURIComponent(g.pid) + '"><td>' + esc(g.p['商品名']) + '<span class="note" style="display:block">' + esc(g.loc) + (g.sup ? '・' + esc(g.sup['仕入先名']) : '') + '</span>' + lots + (warn.length ? '<div style="color:var(--amber);font-size:12px;font-weight:700">' + warn.join('、') + '</div>' : '') + '</td><td class="r">' + qtyFmt(g.qty) + esc(u) + '</td><td class="r"><b>' + yen(g.value) + '</b></td></tr>';
+  }).join('');
+  const box = (t, list, tip) => list.length ? '<li>' + t + '：' + list.length + '件' + (tip ? '。' + tip : '') + '</li>' : '';
+  return top('在庫金額の内訳', { back: true }) + '<main class="view wide" style="gap:12px">' +
+    '<div class="kpis"><div class="kpi"><span>在庫金額（税抜）</span><b>' + yen(total) + '</b></div><div class="kpi"><span>品目・拠点</span><b>' + gs.filter((g) => g.qty > 0).length + '件</b></div></div>' +
+    '<section class="card pad"><b style="font-size:14px">計算のしかた</b><ul class="note" style="margin:6px 0 0;padding-left:18px;line-height:1.8"><li>拠点ごと、ロットごとに「数量 × 単価」を足しています。単価は、発注の入荷で記録した単価を使い、ない場合は商品マスタの仕入単価を使います。</li><li>帳簿でマイナスになっているロットがあると、その分を差し引いて、実際の数量に合わせています。' + (Math.abs(rawTotal - total) >= 1 ? '差し引く前の合計は ' + yen(rawTotal) + ' です。' : '') + '</li><li>産地直送の受注と仕入れは在庫に入らないので、含みません。アーカイブした商品も含みません。</li></ul></section>' +
+    ((byStd.length || noCost.length || neg.length || minus.length) ? '<section class="card pad warnbox" style="display:block"><b>金額がずれる可能性のある在庫</b><ul style="margin:6px 0 0;padding-left:18px;line-height:1.8">' +
+      box('商品マスタの仕入単価で数えた在庫', byStd, '入荷の記録がない初期在庫などです。マスタの単価が古いと、金額もずれます') + box('単価がなく 0円で数えた在庫', noCost, '商品マスタで仕入単価を入れると含まれます') + box('マイナスのロットを差し引いた在庫', neg, '在庫が足りないまま出荷した分です。棚卸で実際の数量に直すと消えます') + box('在庫そのものがマイナスの品目', minus, '棚卸で直してください') + '</ul></section>' : '') +
+    '<div class="card tbl-wrap"><table class="tbl"><thead><tr><th>商品・拠点・ロット</th><th class="r">数量</th><th class="r">金額</th></tr></thead><tbody>' + (rows || '<tr><td colspan="3" class="empty">在庫はありません</td></tr>') + '</tbody></table></div></main>';
 }
 function viewMasters() {
   const cnt = (c) => D.products.filter((p) => saleCat(p) === c).length;
