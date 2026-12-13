@@ -637,7 +637,7 @@ function viewOrder(id) {
   const t = todayStr();
   let actionHtml = '';
   if (!o.cancel) {
-    if (o.status === 'unshipped') actionHtml = '<div class="inline-form form"><b style="font-size:14px">出荷を記録</b><div class="two"><label>出荷日<input type="date" id="f_date" value="' + t + '"></label><label>追跡番号（任意）<input id="f_track" value="' + esc(o['追跡番号']) + '"></label></div>' + shipStockNote(o) + '<button class="btn primary" data-act="ship" data-id="' + esc(id) + '">出荷を記録する</button></div>';
+    if (o.status === 'unshipped') actionHtml = '<div class="inline-form form"><b style="font-size:14px">出荷を記録</b><div class="two"><label>出荷日<input type="date" id="f_date" value="' + t + '"></label><label>追跡番号（任意）<input id="f_track" value="' + esc(o['追跡番号']) + '"></label></div><label>出荷元<select id="f_from" data-id="' + esc(id) + '">' + shipFromOpts(o['出荷元']) + '</select></label><div id="f_shipnote">' + shipStockNote(o) + '</div><button class="btn primary" data-act="ship" data-id="' + esc(id) + '">出荷を記録する</button></div>';
     if (o.status === 'uninvoiced') {
       actionHtml = '<div class="inline-form form"><b style="font-size:14px">請求を記録</b><label>請求日<input type="date" id="f_date" value="' + t + '"></label>' +
         '<div class="note">請求書PDFを' + esc(o.billTo['取引先名']) + ' 宛て（' + (overseas ? '英語' : '日本語') + '）で作り、Googleドライブに保存します。支払条件は' + esc(payLabel(o.c)) + (o.c.bill ? '（帳合先の条件）' : '') + 'で、今日付けで請求すると支払期日は' + ymd(dueFrom(t, o.c)) + 'になります。' + (cur === 'EUR' ? '為替レートは請求日時点のEUR/JPYを自動で記録します。' : '') + '</div>' +
@@ -2280,8 +2280,15 @@ document.addEventListener('click', async (ev) => {
     }
     case 'editon': ui.edit = true; render(); break;
     case 'editoff': ui.edit = false; render(); break;
-    case 'ship': { const so = D.orders.find((x) => x['受注ID'] === id); const sh = so ? shortageOf(so) : []; if (sh.length && !confirm(so['出荷元'] + ' の在庫が足りない商品があります（' + sh.map((pid) => (D.pMap[pid] || {})['商品名']).join('、') + '）。このまま出荷を記録すると、在庫がマイナスになります。記録しますか（産地から直接送った場合は「キャンセル」を押し、出荷元を「産地直送」に変えてください）')) break; }
-      await write('recordShip', { id, date: val('f_date'), tracking: val('f_track') }, '出荷を記録しました'); break;
+    case 'ship': {
+      const so = D.orders.find((x) => x['受注ID'] === id); if (!so) break;
+      const from = val('f_from') || so['出荷元'];
+      const date = val('f_date'), tracking = val('f_track'); // 出荷元を先に保存すると画面が描き直されるので、先に読んでおく
+      const sh = shortageOf(Object.assign({}, so, { '出荷元': from }));
+      if (sh.length && !confirm(from + ' の在庫が足りない商品があります（' + sh.map((pid) => (D.pMap[pid] || {})['商品名']).join('、') + '）。このまま出荷を記録すると、在庫がマイナスになります。記録しますか（産地から直接送った場合は「キャンセル」を押し、出荷元を「産地直送」にしてください）')) break;
+      if (from !== so['出荷元'] && !(await write('updateOrder', { id, fields: { '出荷元': from } }, null, '出荷元を変えています…'))) break;
+      await write('recordShip', { id, date, tracking }, from === DIRECT ? '出荷を記録しました（産地直送のため在庫は減っていません）' : '出荷を記録しました'); break;
+    }
     case 'invoice': await write('recordInvoice', { id, date: val('f_date') }, '請求を記録し、請求書PDFを作りました', '請求書を作っています…'); break;
     case 'invissue': if (!el.dataset.re || confirm('今の受注の内容で請求書を作り直します。請求番号は同じで、版が1つ上がります')) await write('issueInvoice', { id }, '請求書PDFを作りました', '請求書を作っています…'); break;
     case 'invpdf': await openInvoicePdf(id); break;
@@ -2395,6 +2402,7 @@ document.addEventListener('change', (ev) => {
   if (t.id === 'cust_bill') { ui.custBill = t.value; document.getElementById('clist').innerHTML = custListHtml(); return; }
   if (t.id === 'tk_loc') { if (document.querySelector('#tk_rows .take-row.new') && !confirm('追加した商品はまだ記録していません。拠点を変えると消えます。変えますか')) { t.value = (/[?&]l=([^&]*)/.exec(location.hash) || [])[1] ? decodeURIComponent(/[?&]l=([^&]*)/.exec(location.hash)[1]) : CONFIG.LOCATIONS[0]; return; } go('#/stocktake?l=' + encodeURIComponent(t.value)); return; }
   if (t.id === 'tkn_p') { updTakeNew(); return; }
+  if (t.id === 'f_from') { const so = D.orders.find((x) => x['受注ID'] === t.dataset.id); const n = document.getElementById('f_shipnote'); if (so && n) n.innerHTML = shipStockNote(Object.assign({}, so, { '出荷元': t.value })); return; }
   if (t.id === 'cf_bill') { document.getElementById('cf_newbill').classList.toggle('hidden', t.value !== '__new'); if (t.value === '__new') { const nm = document.getElementById('nb_name'); if (nm) nm.focus(); } return; }
   if (t.id === 'nb_pay') { document.getElementById('nb_days').disabled = t.value !== '日数指定'; return; }
   if (t.id === 'nb_country') { document.getElementById('nb_cur').value = t.value === 'JP' ? 'JPY' : 'EUR'; return; }
