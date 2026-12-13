@@ -1459,18 +1459,52 @@ function viewStocktake(loc) {
   const grpOf = (p) => p['仕入先'] && D.supMap[p['仕入先']] ? supName(p['仕入先']) : (D.bomBy[p['商品ID']] ? '自社で加工した商品' : '仕入先未設定');
   const order = (k) => (k === '仕入先未設定' ? '3' : k === '自社で加工した商品' ? '2' : '1') + k;
   const byGrp = {}; rows.forEach((x) => (byGrp[grpOf(x.g.p)] = byGrp[grpOf(x.g.p)] || []).push(x));
-  const rowHtml = Object.keys(byGrp).sort((a, b) => order(a).localeCompare(order(b), 'ja')).map((k) => '<div class="take-grp">' + esc(k) + '<span>' + byGrp[k].length + '件</span></div>' + byGrp[k].map((x) => '<div class="take-row" data-pid="' + esc(x.g.pid) + '" data-lot="' + esc(x.l.lot) + '" data-cur="' + x.l.qty + '"><div><b>' + esc(x.g.p['商品名']) + '</b><div class="note">' + esc(lotText(x.l)) + '・帳簿 ' + qtyFmt(x.l.qty) + esc(x.g.p['単位'] || '') + '</div></div><input type="number" step="any" inputmode="decimal" value="' + x.l.qty + '" aria-label="実際の数量"></div>').join('')).join('');
+  const rowHtml = Object.keys(byGrp).sort((a, b) => order(a).localeCompare(order(b), 'ja')).map((k) => '<div class="take-grp">' + esc(k) + '<span>' + byGrp[k].length + '件</span></div>' + byGrp[k].map((x) => '<div class="take-row" data-pid="' + esc(x.g.pid) + '" data-lot="' + esc(x.l.lot) + '" data-cur="' + x.l.qty + '"><div><b>' + esc(x.g.p['商品名']) + '</b><div class="note">' + esc(lotText(x.l)) + '・帳簿 ' + qtyFmt(x.l.qty) + esc(x.g.p['単位'] || '') + '</div></div>' + tkInput(x.g.p, x.l.qty) + '</div>').join('')).join('');
   return top('棚卸', { back: true }) + '<main class="view" style="gap:12px"><section class="card pad form"><label>拠点<select id="tk_loc">' + CONFIG.LOCATIONS.map((l) => '<option' + (l === loc ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></label>' +
-    '<div class="note">実際に数えた数量に書き換えてください。帳簿と違うものだけ「棚卸調整」として記録します。</div></section>' +
-    '<section class="card" id="tk_rows">' + (rowHtml || '<div class="empty">この拠点の在庫はありません</div>') + '</section>' +
-    '<section class="card pad form" id="tk_new"><b style="font-size:13px">一覧にない商品を追加</b><div class="line-item" style="grid-template-columns:minmax(0,1fr) 88px"><label>商品<select id="tkn_p"><option value="">選択</option>' + stockProducts().map((x) => '<option value="' + esc(x['商品ID']) + '">' + esc(x['商品名']) + (x['仕入先'] && D.supMap[x['仕入先']] ? '（' + esc(D.supMap[x['仕入先']]['仕入先名']) + '）' : '') + '</option>').join('') + '</select></label><label>数量<input id="tkn_q" type="number" step="any" inputmode="decimal"></label></div>' +
-    '<div class="two"><label>ロット（任意）<input id="tkn_lot"></label><label>賞味期限（任意）<input id="tkn_exp" type="date"></label></div></section>' +
+    '<div class="note">実際に数えた数量に書き換えてください。数量は、入力欄の右に出ている単位（商品マスタの単位）で入れます。例：単位が kg の抹茶が 500g あるなら 0.5 です。帳簿と違うものだけ「棚卸調整」として記録します。</div></section>' +
+    '<section class="card" id="tk_rows">' + (rowHtml || '<div class="empty" id="tk_empty">この拠点の在庫はありません</div>') + '</section>' +
+    '<section class="card pad form" id="tk_new"><b style="font-size:13px">一覧にない商品を追加</b><div class="note">商品を選んで「一覧に追加」を押すと、上の一覧の「追加した商品」に入ります。何件でも続けて追加できます。記録されるのは、最後に「棚卸を記録する」を押したときです。</div>' +
+    '<label>商品<select id="tkn_p"><option value="">選択</option>' + stockProducts().map((x) => '<option value="' + esc(x['商品ID']) + '">' + esc(x['商品名']) + (x['仕入先'] && D.supMap[x['仕入先']] ? '（' + esc(D.supMap[x['仕入先']]['仕入先名']) + '）' : '') + '</option>').join('') + '</select></label>' +
+    '<div class="two"><label>数えた数量<span class="tk-in"><input id="tkn_q" type="number" step="any" inputmode="decimal"><span class="u" id="tkn_u"></span></span></label><span></span></div><div class="note" id="tkn_hint"></div>' +
+    '<div class="two"><label>ロット（任意）<input id="tkn_lot"></label><label>賞味期限（任意）<input id="tkn_exp" type="date"></label></div>' +
+    '<button class="btn ghost" data-act="tkadd">＋ 一覧に追加</button></section>' +
     '<button class="btn primary" data-act="savetake">棚卸を記録する</button></main>';
 }
+function tkUnit(p) { return (p && p['単位']) || '単位未設定'; }
+function tkInput(p, v) { return '<span class="tk-in"><input type="number" step="any" inputmode="decimal" value="' + esc(v) + '" aria-label="実際の数量（' + esc(tkUnit(p)) + '）"><span class="u">' + esc(tkUnit(p)) + '</span></span>'; }
+/** 一覧にない商品の入力欄：単位と、数量の入れ方の例を出す */
+function updTakeNew() {
+  const p = D.pMap[val('tkn_p')]; const u = document.getElementById('tkn_u'), h = document.getElementById('tkn_hint'); if (!u) return;
+  u.textContent = p ? tkUnit(p) : '';
+  if (!p) { h.innerHTML = ''; return; }
+  if (!p['単位']) { h.innerHTML = '<span style="color:var(--red);font-weight:700">この商品は単位が未設定です。</span><a href="#/product-edit/' + encodeURIComponent(p['商品ID']) + '">商品マスタで単位を入れてください ›</a>'; return; }
+  h.textContent = '数量は ' + p['単位'] + ' で入れます。' + (p['単位'] === 'kg' ? '例：500g なら 0.5' : p['単位'] === 'g' ? '例：1kg なら 1000' : '例：3' + p['単位'] + ' なら 3');
+}
+function addTakeRow() {
+  const pid = val('tkn_p'), q = val('tkn_q'), lot = val('tkn_lot').trim(), exp = val('tkn_exp');
+  const p = D.pMap[pid];
+  if (!p) { alert('商品を選んでください'); return; }
+  if (q === '' || num(q) < 0) { alert('数えた数量を入れてください（' + tkUnit(p) + '）'); return; }
+  const same = [...document.querySelectorAll('#tk_rows .take-row')].find((r) => r.dataset.pid === pid && (r.dataset.lot || '') === lot);
+  if (same) { if (!confirm(p['商品名'] + (lot ? '（ロット ' + lot + '）' : '') + ' は一覧にあります。一覧の数量を ' + q + tkUnit(p) + ' に書き換えますか')) return; same.querySelector('input').value = q; same.scrollIntoView({ block: 'center' }); }
+  else {
+    const box = document.getElementById('tk_rows'); const empty = document.getElementById('tk_empty'); if (empty) empty.remove();
+    let grp = document.getElementById('tk_added');
+    if (!grp) { box.insertAdjacentHTML('afterbegin', '<div class="take-grp" id="tk_added">追加した商品（まだ記録していません）<span></span></div>'); grp = document.getElementById('tk_added'); }
+    const sup = p['仕入先'] && D.supMap[p['仕入先']] ? D.supMap[p['仕入先']]['仕入先名'] + '・' : '';
+    let last = grp; while (last.nextElementSibling && last.nextElementSibling.dataset.new === '1') last = last.nextElementSibling;
+    last.insertAdjacentHTML('afterend', '<div class="take-row new" data-new="1" data-pid="' + esc(pid) + '" data-lot="' + esc(lot) + '" data-exp="' + esc(exp) + '" data-cur="0"><div><b>' + esc(p['商品名']) + '</b><div class="note">' + esc(sup + (lot ? 'ロット ' + lot : 'ロットなし') + (exp ? '・賞味期限 ' + ymd(exp) : '') + '・帳簿 0' + (p['単位'] || '')) + '</div></div>' + tkInput(p, q) + '<button class="x" data-act="tkrm" aria-label="一覧から外す">×</button></div>');
+  }
+  updTakeAdded();
+  ['tkn_q', 'tkn_lot', 'tkn_exp'].forEach((k) => { document.getElementById(k).value = ''; });
+  document.getElementById('tkn_p').value = ''; updTakeNew();
+  toast('一覧に追加しました（まだ記録していません）');
+}
+function updTakeAdded() { const g = document.getElementById('tk_added'); if (!g) return; const n = document.querySelectorAll('#tk_rows .take-row.new').length; if (!n) { g.remove(); return; } g.querySelector('span').textContent = n + '件'; }
 async function saveStocktake() {
   const loc = val('tk_loc'); const items = [];
-  document.querySelectorAll('#tk_rows .take-row').forEach((r) => { const v = r.querySelector('input').value; if (v !== '' && num(v) !== num(r.dataset.cur)) items.push({ productId: r.dataset.pid, lot: r.dataset.lot, actual: num(v) }); });
-  if (val('tkn_p') && val('tkn_q') !== '') items.push({ productId: val('tkn_p'), lot: val('tkn_lot').trim(), expiry: val('tkn_exp'), actual: num(val('tkn_q')) });
+  document.querySelectorAll('#tk_rows .take-row').forEach((r) => { const v = r.querySelector('input').value; if (v !== '' && num(v) !== num(r.dataset.cur)) items.push(Object.assign({ productId: r.dataset.pid, lot: r.dataset.lot, actual: num(v) }, r.dataset.exp ? { expiry: r.dataset.exp } : {})); });
+  if (val('tkn_p') && val('tkn_q') !== '' && !confirm('「一覧にない商品を追加」に入力途中の商品があります。「一覧に追加」を押していないので、この商品は記録されません。このまま記録しますか')) return;
   if (!items.length) { alert('帳簿と違う数量がありません'); return; }
   if (!confirm(items.length + '件の差を棚卸調整として記録します')) return;
   if (await write('stocktake', { location: loc, items }, '棚卸を記録しました')) { ui.stockLoc = loc; go('#/stock'); }
@@ -2172,6 +2206,8 @@ document.addEventListener('click', async (ev) => {
     case 'stockwarn': ev.preventDefault(); ui.stockLoc = 'all'; go('#/stock'); break;
     case 'saveop': await saveStockOp(el.dataset.v); break;
     case 'savetake': await saveStocktake(); break;
+    case 'tkadd': addTakeRow(); break;
+    case 'tkrm': el.closest('.take-row').remove(); updTakeAdded(); break;
     case 'savesafe': { const v = val('safe_' + el.dataset.loc); await write('saveSafety', { productId: id, location: el.dataset.loc, value: v }, '安全在庫を保存しました'); break; }
     case 'delmove': if (confirm('この記録を削除しますか（在庫数が元に戻ります）')) await write('deleteMove', { id }, '削除しました'); break;
     case 'delorder': if (confirm('この受注を削除しますか。明細と、出荷で差し引いた在庫の記録も消えます。元に戻せません')) { if (await write('deleteOrder', { id }, '受注を削除しました')) go('#/orders'); } break;
@@ -2326,7 +2362,8 @@ document.addEventListener('change', (ev) => {
   if (t.closest && t.closest('#pform')) updBom();
   if (t.id === 'order_sort') { ui.orderSort = t.value; try { localStorage.setItem('ip_order_sort', t.value); } catch (e) {} document.getElementById('olist').innerHTML = orderListHtml(); return; }
   if (t.id === 'cust_bill') { ui.custBill = t.value; document.getElementById('clist').innerHTML = custListHtml(); return; }
-  if (t.id === 'tk_loc') { go('#/stocktake?l=' + encodeURIComponent(t.value)); return; }
+  if (t.id === 'tk_loc') { if (document.querySelector('#tk_rows .take-row.new') && !confirm('追加した商品はまだ記録していません。拠点を変えると消えます。変えますか')) { t.value = (/[?&]l=([^&]*)/.exec(location.hash) || [])[1] ? decodeURIComponent(/[?&]l=([^&]*)/.exec(location.hash)[1]) : CONFIG.LOCATIONS[0]; return; } go('#/stocktake?l=' + encodeURIComponent(t.value)); return; }
+  if (t.id === 'tkn_p') { updTakeNew(); return; }
   if (t.id === 'cf_bill') { document.getElementById('cf_newbill').classList.toggle('hidden', t.value !== '__new'); if (t.value === '__new') { const nm = document.getElementById('nb_name'); if (nm) nm.focus(); } return; }
   if (t.id === 'nb_pay') { document.getElementById('nb_days').disabled = t.value !== '日数指定'; return; }
   if (t.id === 'nb_country') { document.getElementById('nb_cur').value = t.value === 'JP' ? 'JPY' : 'EUR'; return; }
