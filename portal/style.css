@@ -371,3 +371,7 @@ a.kpi[href]:hover{box-shadow:0 0 0 2px var(--green-ll) inset}
 .form input.auto,.form select.auto{background:var(--green-l);border-color:var(--green-ll)}
 .tbl.impact td:first-child{min-width:8.5em}
 .tbl.impact th{cursor:default}
+
+/* 棚卸：仕入先ごとの見出し */
+.take-grp{display:flex;justify-content:space-between;align-items:center;padding:8px 14px;background:var(--green-l);color:var(--green-d);font-size:12px;font-weight:700;border-bottom:1px solid var(--line)}
+.take-grp span{font-weight:400;color:var(--muted)}

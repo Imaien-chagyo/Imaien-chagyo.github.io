@@ -1455,11 +1455,15 @@ function viewStocktake(loc) {
   const gs = D.stock.filter((g) => g.loc === loc && (g.qty !== 0 || g.safe > 0)).sort((a, b) => (a.p['商品名'] || '').localeCompare(b.p['商品名'] || '', 'ja'));
   const rows = [];
   gs.forEach((g) => { const lots = g.lotList.length ? g.lotList : [{ lot: '', exp: '', qty: 0 }]; lots.forEach((l) => rows.push({ g, l })); });
-  const rowHtml = rows.map((x, i) => '<div class="take-row" data-pid="' + esc(x.g.pid) + '" data-lot="' + esc(x.l.lot) + '" data-cur="' + x.l.qty + '"><div><b>' + esc(x.g.p['商品名']) + '</b><div class="note">' + esc(lotText(x.l)) + '・帳簿 ' + qtyFmt(x.l.qty) + esc(x.g.p['単位'] || '') + '</div></div><input type="number" step="any" inputmode="decimal" value="' + x.l.qty + '" aria-label="実際の数量"></div>').join('');
+  // 仕入先ごとにまとめる（原価の内訳がある自社の加工品と、仕入先が未設定のものは最後）
+  const grpOf = (p) => p['仕入先'] && D.supMap[p['仕入先']] ? supName(p['仕入先']) : (D.bomBy[p['商品ID']] ? '自社で加工した商品' : '仕入先未設定');
+  const order = (k) => (k === '仕入先未設定' ? '3' : k === '自社で加工した商品' ? '2' : '1') + k;
+  const byGrp = {}; rows.forEach((x) => (byGrp[grpOf(x.g.p)] = byGrp[grpOf(x.g.p)] || []).push(x));
+  const rowHtml = Object.keys(byGrp).sort((a, b) => order(a).localeCompare(order(b), 'ja')).map((k) => '<div class="take-grp">' + esc(k) + '<span>' + byGrp[k].length + '件</span></div>' + byGrp[k].map((x) => '<div class="take-row" data-pid="' + esc(x.g.pid) + '" data-lot="' + esc(x.l.lot) + '" data-cur="' + x.l.qty + '"><div><b>' + esc(x.g.p['商品名']) + '</b><div class="note">' + esc(lotText(x.l)) + '・帳簿 ' + qtyFmt(x.l.qty) + esc(x.g.p['単位'] || '') + '</div></div><input type="number" step="any" inputmode="decimal" value="' + x.l.qty + '" aria-label="実際の数量"></div>').join('')).join('');
   return top('棚卸', { back: true }) + '<main class="view" style="gap:12px"><section class="card pad form"><label>拠点<select id="tk_loc">' + CONFIG.LOCATIONS.map((l) => '<option' + (l === loc ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></label>' +
     '<div class="note">実際に数えた数量に書き換えてください。帳簿と違うものだけ「棚卸調整」として記録します。</div></section>' +
     '<section class="card" id="tk_rows">' + (rowHtml || '<div class="empty">この拠点の在庫はありません</div>') + '</section>' +
-    '<section class="card pad form" id="tk_new"><b style="font-size:13px">一覧にない商品を追加</b><div class="line-item" style="grid-template-columns:minmax(0,1fr) 88px"><label>商品<select id="tkn_p"><option value="">選択</option>' + stockProducts().map((x) => '<option value="' + esc(x['商品ID']) + '">' + esc(x['商品名']) + '</option>').join('') + '</select></label><label>数量<input id="tkn_q" type="number" step="any" inputmode="decimal"></label></div>' +
+    '<section class="card pad form" id="tk_new"><b style="font-size:13px">一覧にない商品を追加</b><div class="line-item" style="grid-template-columns:minmax(0,1fr) 88px"><label>商品<select id="tkn_p"><option value="">選択</option>' + stockProducts().map((x) => '<option value="' + esc(x['商品ID']) + '">' + esc(x['商品名']) + (x['仕入先'] && D.supMap[x['仕入先']] ? '（' + esc(D.supMap[x['仕入先']]['仕入先名']) + '）' : '') + '</option>').join('') + '</select></label><label>数量<input id="tkn_q" type="number" step="any" inputmode="decimal"></label></div>' +
     '<div class="two"><label>ロット（任意）<input id="tkn_lot"></label><label>賞味期限（任意）<input id="tkn_exp" type="date"></label></div></section>' +
     '<button class="btn primary" data-act="savetake">棚卸を記録する</button></main>';
 }
