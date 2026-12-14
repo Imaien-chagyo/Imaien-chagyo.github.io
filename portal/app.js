@@ -137,7 +137,7 @@ function setData(raw, silent) {
     o.total = o.lines.reduce((s, l) => s + num(l['数量']) * num(l['単価']), 0);
     const cur = o['通貨'] || 'JPY';
     const rate = cur === 'JPY' ? 1 : (num(o['為替レート']) || fx);
-    o.yen = o.total * rate;
+    o.yen = o.total * rate; o.rate = rate;
     o.exempt = orderExempt(o.c, cur);
     o.tx = taxOf(o.lines, o.exempt, null, d.pMap);
     o.gross = o.tx.gross; o.yenGross = o.gross * rate;
@@ -381,6 +381,7 @@ function render() {
     case 'stock-item': html = viewStockItem(decodeURIComponent(p[1] || '')); break;
     case 'stock-op': html = viewStockOp(p[1] || 'in', r.q); break;
     case 'stock-value': html = viewStockValue(); break;
+    case 'cash': html = viewCash(r.q); break;
     case 'stocktake': html = viewStocktake(r.q.get('l') || CONFIG.LOCATIONS[0]); break;
     case 'masters': html = viewMasters(); break;
     case 'archive': html = viewArchive(); break;
@@ -425,6 +426,54 @@ function shortageOf(o) {
   o.lines.forEach((l) => { if (isStockItem(D.pMap[l['商品']])) need[l['商品']] = (need[l['商品']] || 0) + num(l['数量']); });
   return Object.keys(need).filter((pid) => { const g = D.sMap[pid + '|' + loc]; return (g ? g.qty : 0) < need[pid]; });
 }
+/* ---------- その月に入ってくるお金と出ていくお金 ---------- */
+function eomOf(k) { const a = k.split('-'); return isoDate(new Date(+a[0], +a[1], 0)); }
+/** k（YYYY-MM）の入金と出金。済は実際の日付、予定は期日で数える。金額は円・税込 */
+function cashOf(k) {
+  const inM = (s) => !!s && String(s).slice(0, 7) === k;
+  // 今月を見るときは、前の月までに期日が来たのにまだ済んでいないものも予定に入れる（期日超過の印つき）
+  const isCur = k === todayStr().slice(0, 7);
+  const planM = (s) => inM(s) || (isCur && !!s && String(s).slice(0, 7) < k);
+  const r = { inDone: [], inPlan: [], outDone: [], outPlan: [] };
+  D.orders.forEach((o) => {
+    if (o.cancel) return;
+    const label = o.no + '　' + (o.c ? custLabel(o.c) : '');
+    if (o['入金日']) { if (inM(o['入金日'])) r.inDone.push({ d: o['入金日'], label, amt: hasV(o['入金額']) ? num(o['入金額']) * (o.rate || 1) : o.yenGross, href: '#/order/' + encodeURIComponent(o['受注ID']) }); }
+    else if (o['請求日'] && planM(o['支払期日'])) r.inPlan.push({ d: o['支払期日'], label, amt: o.yenGross, href: '#/order/' + encodeURIComponent(o['受注ID']), over: dayDiff(o['支払期日']) < 0 });
+  });
+  D.purchases.forEach((x) => {
+    if (x.cancel) return;
+    const label = x.no + '　' + (x.sup['仕入先名'] || ''); const href = '#/po/' + encodeURIComponent(x['発注ID']);
+    if (x['支払日']) { if (inM(x['支払日'])) r.outDone.push({ d: x['支払日'], label, amt: hasV(x['支払額']) ? num(x['支払額']) : poTaxIncl(x, true), href, kind: '仕入' }); return; }
+    // 期日がまだない発注は、入荷予定日の翌月末を支払の見込みにする
+    const due = x['支払期日'] || (x['入荷予定日'] ? eomOf(shiftMonth(x['入荷予定日'].slice(0, 7), 1)) : '');
+    if (planM(due)) r.outPlan.push({ d: due, label: label + (x['支払期日'] ? '' : '（支払期日は見込み）'), amt: poTaxIncl(x, !!x['入荷日']), href, kind: '仕入', over: dayDiff(due) < 0 });
+  });
+  D.expenses.forEach((x) => {
+    const label = (x['支払先'] || '経費') + (x['勘定科目'] ? '（' + x['勘定科目'] + '）' : ''); const href = '#/expense/' + encodeURIComponent(x['経費ID']);
+    if (x['支払方法'] === '個人立替') {
+      if (x['精算日']) { if (inM(x['精算日'])) r.outDone.push({ d: x['精算日'], label: label + '・立替の精算', amt: x.amount, href, kind: '経費' }); }
+      else if (x['日付'] && planM(eomOf(x['日付'].slice(0, 7)))) r.outPlan.push({ d: eomOf(x['日付'].slice(0, 7)), label: label + '・立替の精算', amt: x.amount, href, kind: '経費', over: dayDiff(eomOf(x['日付'].slice(0, 7))) < 0 });
+    } else if (inM(x['日付'])) r.outDone.push({ d: x['日付'], label: label + (x['支払方法'] ? '・' + x['支払方法'] + '　' : ''), amt: x.amount, href, kind: '経費' });
+  });
+  const sum = (a) => a.reduce((t, x) => t + x.amt, 0);
+  r.inDoneSum = sum(r.inDone); r.inPlanSum = sum(r.inPlan); r.outDoneSum = sum(r.outDone); r.outPlanSum = sum(r.outPlan);
+  r.inSum = r.inDoneSum + r.inPlanSum; r.outSum = r.outDoneSum + r.outPlanSum; r.net = r.inSum - r.outSum;
+  return r;
+}
+function viewCash(q) {
+  const k = /^\d{4}-\d{2}$/.test(q.get('m') || '') ? q.get('m') : todayStr().slice(0, 7);
+  const r = cashOf(k); const ml = (x) => x.slice(0, 4) + '年' + (+x.slice(5)) + '月';
+  const rows = (a, empty) => a.length ? a.slice().sort((x, y) => (x.d || '').localeCompare(y.d || '')).map((x) => '<a class="row" href="' + x.href + '"><span class="t" style="flex:none;width:44px">' + md(x.d) + '</span><span class="c">' + esc(x.label) + (x.kind ? '<span class="tag">' + x.kind + '</span>' : '') + (x.over ? '<span class="tag" style="background:var(--red-bg);color:var(--red)">期日超過</span>' : '') + '</span><b style="flex:none">' + yen(x.amt) + '</b></a>').join('') : '<div class="empty">' + empty + '</div>';
+  const sec = (title, a, total, empty) => '<div class="h2row"><p class="sec-title">' + title + '（' + a.length + '件）</p><b>' + yen(total) + '</b></div><div class="card list">' + rows(a, empty) + '</div>';
+  return top(ml(k) + 'の入金と出金', { back: true }) + '<main class="view wide" style="gap:12px">' +
+    '<div class="btns"><a class="btn ghost" href="#/cash?m=' + shiftMonth(k, -1) + '">‹ ' + (+shiftMonth(k, -1).slice(5)) + '月</a><a class="btn ghost" href="#/cash?m=' + shiftMonth(k, 1) + '">' + (+shiftMonth(k, 1).slice(5)) + '月 ›</a></div>' +
+    '<section class="kpis"><div class="kpi"><span>入ってくるお金</span><b>' + yen(r.inSum) + '</b></div><div class="kpi"><span>出ていくお金</span><b>' + yen(r.outSum) + '</b></div><div class="kpi"><span>差し引き</span><b style="color:' + (r.net < 0 ? 'var(--red)' : 'var(--green-d)') + '">' + (r.net < 0 ? '−' : '') + yen(Math.abs(r.net)) + '</b></div></section>' +
+    '<div class="note">金額は円・税込です。「済」は入金日・支払日・精算日、「予定」は支払期日で数えます。ユーロの受注は受注の為替レート（なければ最新のレート）で円にしています。今月を見ているときは、前の月までに期日が来たのにまだ入金や支払がないものも「予定」に入れ、「期日超過」の印を付けています。</div>' +
+    sec('入金済み', r.inDone, r.inDoneSum, 'この月の入金はありません') + sec('入金予定（支払期日がこの月）', r.inPlan, r.inPlanSum, '入金予定はありません') +
+    sec('支払済み（仕入・経費）', r.outDone, r.outDoneSum, 'この月の支払はありません') + sec('支払予定（仕入の支払期日、立替の精算）', r.outPlan, r.outPlanSum, '支払予定はありません') +
+    '<div class="note">経費は、法人カードや現金なども経費の日付の月に出ていくお金として数えます（カードの引き落とし月とはずれることがあります）。個人立替は精算した月に数え、未精算のものはその月の末日を予定にしています。発注で支払期日がまだないものは、入荷予定日の翌月末を見込みにしています。</div></main>';
+}
 function viewDashPC() {
   const t = todayStr(); const cur = t.slice(0, 7); const sp = salesSplit(); const tot = (k) => (sp[k] ? sp[k].jp + sp[k].os : 0);
   const fy0 = fyStart(); const months = []; for (let i = 0; i < 12; i++) months.push(shiftMonth(fy0, i));
@@ -433,15 +482,15 @@ function viewDashPC() {
   const over = unpaid.filter((o) => o['支払期日'] && dayDiff(o['支払期日']) < 0);
   const sum = (a) => a.reduce((x, o) => x + o.yenGross, 0);
   const oldest = over.reduce((m, o) => Math.max(m, -dayDiff(o['支払期日'])), 0);
-  const stockValue = D.stock.reduce((x, g) => x + g.value, 0); const low = D.stock.filter((g) => g.low).length;
+  const cash = cashOf(cur);
   const cnt = (st) => D.orders.filter((o) => o.status === st).length;
   const kpi = (label, value, sub, cls, href) => '<a class="kpi kpi-l' + (cls ? ' ' + cls : '') + '"' + (href ? ' href="' + href + '"' : '') + '><span>' + label + '</span><b>' + value + '</b><small>' + sub + '</small></a>';
   const kpis = '<section class="kpis six">' +
     kpi((+cur.slice(5)) + '月の売上', man(tot(cur)), pctLabel(tot(cur), tot(shiftMonth(cur, -12)), '前年同月比')) +
     kpi('今年度の累計（税抜）', man(fyCur), pctLabel(fyCur, fyPrev, '前年度の同じ時期と比べて')) +
-    kpi('入金待ち（税込）', yen(sum(unpaid)), unpaid.length + '件', '', '#/orders" data-act="goorders" data-chip="unpaid') +
-    kpi('うち期日超過', yen(sum(over)), over.length + '件' + (oldest ? '・最長 ' + oldest + '日超過' : ''), over.length ? 'warn-red' : '', '#/orders" data-act="goorders" data-chip="unpaid') +
-    kpi('在庫金額', yen(stockValue), low ? '安全在庫割れ ' + low + '品目' : '安全在庫割れなし', low ? 'warn-amber' : '', '#/stock" data-act="stockwarn') +
+    kpi((+cur.slice(5)) + '月に入ってくるお金', yen(cash.inSum), '入金済み ' + yen(cash.inDoneSum) + '・予定 ' + yen(cash.inPlanSum), '', '#/cash') +
+    kpi((+cur.slice(5)) + '月に出ていくお金', yen(cash.outSum), '支払済み ' + yen(cash.outDoneSum) + '・予定 ' + yen(cash.outPlanSum), '', '#/cash') +
+    kpi((+cur.slice(5)) + '月の差し引き', (cash.net < 0 ? '−' : '') + yen(Math.abs(cash.net)), '入ってくるお金 − 出ていくお金（予定を含む、税込）', cash.net < 0 ? 'warn-red' : '', '#/cash') +
     kpi('進行中の受注', (cnt('unshipped') + cnt('uninvoiced') + cnt('unpaid')) + '件', '出荷待ち ' + cnt('unshipped') + '・請求待ち ' + cnt('uninvoiced') + '・入金待ち ' + cnt('unpaid'), '', '#/orders" data-act="goorders" data-chip="active') + '</section>';
 
   // B：会計年度の月別売上（国内と海外の積み上げ、前年度の同じ月を線で表示）
@@ -544,8 +593,7 @@ function viewDash() {
     '<div class="dcols"><div class="dcol">' +
     '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="h2row"><h2>月別の売上</h2><span class="note">万円・税抜・請求ベース</span></div>' +
     '<div class="legend"><span><span class="sw"></span>売上</span><span class="ro">' + mlabel(ms[sel]) + '：' + man(vals[sel]) + '</span></div>' + chart + '</section>' +
-    '<section class="card pad" style="display:flex;flex-direction:column;gap:8px;cursor:pointer" data-act="goorders" data-chip="unpaid"><div class="h2row"><h2>入金待ち</h2><b style="font-size:15px">' + yen(so + sn) + '</b></div>' + payBar +
-    '<div class="h2row" style="font-size:12px"><span style="color:var(--red);font-weight:700">期日超過 ' + over.length + '件 ' + yen(so) + '</span><span class="muted">期日前 ' + notyet.length + '件 ' + yen(sn) + '</span></div></section>' +
+    cashCard(cur) +
     stockWarnCard() + '</div><div class="dcol">' +
     '<section style="display:flex;flex-direction:column;gap:8px"><div class="h2row"><p class="sec-title">ネクストアクション</p><span class="note">' + acts.length + '件・期日が近い順</span></div>' +
     '<div class="card list">' + (actRows || '<div class="empty">対応が必要な作業はありません</div>') +
@@ -553,6 +601,13 @@ function viewDash() {
     dashProjects() + '</div></div></main>';
 }
 
+function cashCard(k) {
+  const r = cashOf(k); const m = (+k.slice(5)) + '月';
+  return '<a class="card pad" href="#/cash" style="display:flex;flex-direction:column;gap:8px;text-decoration:none;color:inherit"><div class="h2row"><h2>' + m + 'のお金の出入り</h2><span class="note">税込・予定を含む ›</span></div>' +
+    '<div class="h2row" style="font-size:14px"><span>入ってくるお金</span><b>' + yen(r.inSum) + '</b></div><div class="note" style="text-align:right">入金済み ' + yen(r.inDoneSum) + '・予定 ' + yen(r.inPlanSum) + '</div>' +
+    '<div class="h2row" style="font-size:14px"><span>出ていくお金</span><b>' + yen(r.outSum) + '</b></div><div class="note" style="text-align:right">支払済み ' + yen(r.outDoneSum) + '・予定 ' + yen(r.outPlanSum) + '</div>' +
+    '<div class="h2row" style="font-size:14px;border-top:1px solid var(--line);padding-top:8px"><span>差し引き</span><b style="color:' + (r.net < 0 ? 'var(--red)' : 'var(--green-d)') + '">' + (r.net < 0 ? '−' : '') + yen(Math.abs(r.net)) + '</b></div></a>';
+}
 function stockWarnCard() {
   const low = D.stock.filter((g) => g.low).length; const exp = D.stock.reduce((n, g) => n + g.expiring.length, 0);
   if (!low && !exp) return '';
