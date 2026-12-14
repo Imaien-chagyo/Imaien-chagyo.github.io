@@ -162,6 +162,12 @@ function setData(raw, silent) {
   d.bomBy = {}; d.boms.forEach((b) => { (d.bomBy[b['商品']] = d.bomBy[b['商品']] || []).push(b); });
   d.priceTiers = d.priceTiers || []; d.tiersBy = {}; d.priceTiers.forEach((t) => { (d.tiersBy[t['商品']] = d.tiersBy[t['商品']] || []).push(t); });
   Object.keys(d.tiersBy).forEach((k) => d.tiersBy[k].sort((a, b) => num(a['最小数量']) - num(b['最小数量'])));
+  d.buyTiers = d.buyTiers || []; d.buyBy = {}; d.buyTiers.forEach((t) => { (d.buyBy[t['商品']] = d.buyBy[t['商品']] || []).push(t); });
+  Object.keys(d.buyBy).forEach((k) => d.buyBy[k].sort((a, b) => num(b['入り目']) - num(a['入り目'])));
+  // 仕入実績：発注の明細、入庫、初期在庫、棚卸で増えた記録のどれかがある商品
+  d.bought = {};
+  d.purchaseLines.forEach((l) => { const po = d.poMap[l['発注ID']]; if (po && !po.cancel) { const t = l['発注日'] || po['発注日'] || ''; if (!d.bought[l['商品']] || t > d.bought[l['商品']]) d.bought[l['商品']] = t || ' '; } });
+  (d.movements || []).forEach((m) => { if (m['種別'] === '入庫' || m['種別'] === '初期在庫' || (m['種別'] === '棚卸調整' && num(m['数量']) > 0)) { const t = m['日付'] || ''; if (!d.bought[m['商品']] || t > d.bought[m['商品']]) d.bought[m['商品']] = t || ' '; } });
   buildPriceActs(d);
   if (!silent) render();
 }
@@ -290,14 +296,21 @@ function payFields(cur, days, prefix) {
 }
 function supLabel(x) { return x ? x['仕入先名'] + (x['産地'] ? '（' + x['産地'] + '）' : '') : ''; }
 function supName(id) { return supLabel(D && D.supMap[id]); }
+function isLow(p) { return !!p && p['利用見込み'] === '低'; }
+function boughtOf(p) { return p && D.bought ? D.bought[p['商品ID']] || '' : ''; }
+function buyOf(p) { return (p && D.buyBy && D.buyBy[p['商品ID']]) || []; }
+/** 入り目の表示：単位が kg で 1 未満なら g で出す（0.1kg → 100g） */
+function packSize(n, u) { n = num(n); if (u === 'kg' && n < 1) return qtyFmt(Math.round(n * 1000 * 100) / 100) + 'g'; return qtyFmt(n) + (u || ''); }
+function packLabel(t, u) { return packSize(t['入り目'], u) + '袋'; }
 const byPName = (a, b) => (a['商品名'] || '').localeCompare(b['商品名'] || '', 'ja');
 function pOpt(p, sel, extra) { return '<option value="' + esc(p['商品ID']) + '"' + (p['商品ID'] === sel ? ' selected' : '') + '>' + esc(p['商品名']) + (extra ? esc(extra(p)) : '') + '</option>'; }
 function pGroup(label, ps, sel, extra) { return ps.length ? '<optgroup label="' + esc(label) + '">' + ps.map((p) => pOpt(p, sel, extra)).join('') + '</optgroup>' : ''; }
 /** 商品を仕入先ごとにまとめた選択肢（first の仕入先を先頭、仕入先が未設定のものは最後） */
 function pBySupplier(ps, sel, first, extra) {
+  const low = ps.filter((p) => isLow(p) && p['商品ID'] !== sel); ps = ps.filter((p) => low.indexOf(p) < 0);
   const g = {}; ps.forEach((p) => { const k = p['仕入先'] && D.supMap[p['仕入先']] ? p['仕入先'] : ''; (g[k] = g[k] || []).push(p); });
   const ks = Object.keys(g).sort((a, b) => (first && a === first ? -1 : first && b === first ? 1 : !a ? 1 : !b ? -1 : supName(a).localeCompare(supName(b), 'ja')));
-  return ks.map((k) => pGroup(k ? supName(k) : '仕入先が未設定', g[k].sort(byPName), sel, extra)).join('');
+  return ks.map((k) => pGroup(k ? supName(k) : '仕入先が未設定', g[k].sort(byPName), sel, extra)).join('') + pGroup('利用見込みが低い商品', low.sort(byPName), sel, (p) => (supName(p['仕入先']) ? '（' + supName(p['仕入先']) + '）' : '') + (extra ? extra(p) : ''));
 }
 function unitOf(pid) { return (D.pMap[pid] || {})['単位'] || ''; }
 function custLabel(c) { return (c['取引先名'] || '') + (c['国'] && c['国'] !== 'JP' ? '（' + countryName(c['国']).replace(/（.*）$/, '') + '）' : ''); }
@@ -802,8 +815,8 @@ function orderProdOpts(cid, pid) {
   const last = {};
   if (cid) D.orders.forEach((o) => { if (o['取引先'] !== cid || o.cancel || o['受注ID'] === ui.editOrderId) return; (o.lines || []).forEach((l) => { if (!last[l['商品']] || o['受注日'] > last[l['商品']]) last[l['商品']] = o['受注日'] || ' '; }); });
   const past = ps.filter((p) => last[p['商品ID']]).sort((a, b) => last[b['商品ID']].localeCompare(last[a['商品ID']]) || byPName(a, b));
-  const rest = ps.filter((p) => !last[p['商品ID']]);
-  return '<option value="">選択</option>' + (past.length ? pGroup('この取引先が前に注文した商品', past, pid) + pGroup('ほかの商品', rest, pid) : rest.map((p) => pOpt(p, pid)).join(''));
+  const rest = ps.filter((p) => !last[p['商品ID']] && (!isLow(p) || p['商品ID'] === pid)), low = ps.filter((p) => !last[p['商品ID']] && isLow(p) && p['商品ID'] !== pid);
+  return '<option value="">選択</option>' + (past.length ? pGroup('この取引先が前に注文した商品', past, pid) + pGroup('ほかの商品', rest, pid) : rest.map((p) => pOpt(p, pid)).join('')) + pGroup('利用見込みが低い商品', low, pid);
 }
 function formCustId() { const s = document.getElementById('of_c'); if (s) return s.value && s.value !== '__new' ? s.value : ''; const o = ui.editOrderId && D.orders.find((x) => x['受注ID'] === ui.editOrderId); return o ? o['取引先'] : ''; }
 function lineHtml(i, cur) {
@@ -958,7 +971,7 @@ function viewPO(id) {
   const recvd = !!x['入荷日'];
   const lines = x.lines.map((l) => { const p = D.pMap[l['商品']] || {}; const u = p['単位'] || '';
     const rq = recvd && l['入荷数量'] !== '' ? num(l['入荷数量']) : null;
-    return '<tr><td>' + esc(p['商品名'] || l['商品']) + (recvd ? '<div class="note">入荷 ' + qtyFmt(rq) + u + (rq !== num(l['数量']) ? '（発注と差あり）' : '') + (l['ロット'] ? '・ロット ' + esc(l['ロット']) : '') + (l['賞味期限'] ? '・賞味期限 ' + ymd(l['賞味期限']) : '') + '</div>' : '') + '</td><td class="r">' + qtyFmt(l['数量']) + esc(u) + ' × ' + yen(l['単価']) + '</td><td class="r">' + yen(num(l['数量']) * num(l['単価'])) + '</td></tr>'; }).join('');
+    return '<tr><td>' + esc(p['商品名'] || l['商品']) + (l['荷姿'] ? '<div class="note">' + esc(l['荷姿']) + '</div>' : '') + (recvd ? '<div class="note">入荷 ' + qtyFmt(rq) + u + (rq !== num(l['数量']) ? '（発注と差あり）' : '') + (l['ロット'] ? '・ロット ' + esc(l['ロット']) : '') + (l['賞味期限'] ? '・賞味期限 ' + ymd(l['賞味期限']) : '') + '</div>' : '') + '</td><td class="r">' + qtyFmt(l['数量']) + esc(u) + ' × ' + yen(l['単価']) + '</td><td class="r">' + yen(num(l['数量']) * num(l['単価'])) + '</td></tr>'; }).join('');
   const undo = { unpaid: 'receive', done: 'payment' }[x.status];
   const kv = [['仕入先', '<a href="#/supplier-edit/' + encodeURIComponent(x['仕入先']) + '">' + esc(x.sup['仕入先名']) + '</a>'], ['発注日', ymd(x['発注日'])], ['入荷先', esc(x['入荷先'] || '—')], ['入荷予定日', ymd(x['入荷予定日'])], ['入荷日', ymd(x['入荷日'])], ['支払期日', ymd(x['支払期日'])], ['支払日', ymd(x['支払日'])], ['支払額', x['支払額'] !== '' && x['支払額'] != null ? yen(x['支払額']) : '—'], ['登録者', esc(x['登録者'] || '—')]];
   const editForm = ui.edit ? '<section class="card pad form"><b style="font-size:14px">内容を編集</b><div class="two"><label>入荷予定日<input type="date" id="e_plan" value="' + esc(x['入荷予定日']) + '"></label><label>入荷先<select id="e_loc">' + recvToOpts(x['入荷先']) + '</select></label></div>' +
@@ -980,17 +993,32 @@ function poProdOpts(sid, pid, all) {
   const ps = D.products.filter((p) => truthy(p['販売中']) || p['販売中'] === '' || isStockItem(p) || p['商品ID'] === pid);
   let h = '<option value="">選択</option>';
   if (!sid || all) return h + pBySupplier(ps, pid, sid);
-  const mine = ps.filter((p) => p['仕入先'] === sid).sort(byPName);
-  const none = ps.filter((p) => !(p['仕入先'] && D.supMap[p['仕入先']])).sort(byPName);
-  const cur = pid && D.pMap[pid] && mine.indexOf(D.pMap[pid]) < 0 && none.indexOf(D.pMap[pid]) < 0 ? [D.pMap[pid]] : [];
-  h += mine.length ? pGroup(supName(sid) + 'の商品', mine, pid) : '<option value="" disabled>（この仕入先の商品は、商品マスタで未設定です）</option>';
-  h += pGroup('選んでいる商品（ほかの仕入先）', cur, pid) + pGroup('仕入先が未設定の商品', none, pid);
+  const mineAll = ps.filter((p) => p['仕入先'] === sid).sort(byPName);
+  const mine = mineAll.filter((p) => !isLow(p) || p['商品ID'] === pid), mineLow = mineAll.filter((p) => mine.indexOf(p) < 0);
+  const none = ps.filter((p) => !(p['仕入先'] && D.supMap[p['仕入先']]) && (!isLow(p) || p['商品ID'] === pid)).sort(byPName);
+  const cur = pid && D.pMap[pid] && mineAll.indexOf(D.pMap[pid]) < 0 && none.indexOf(D.pMap[pid]) < 0 ? [D.pMap[pid]] : [];
+  h += mineAll.length ? pGroup(supName(sid) + 'の商品', mine, pid) : '<option value="" disabled>（この仕入先の商品は、商品マスタで未設定です）</option>';
+  h += pGroup('選んでいる商品（ほかの仕入先）', cur, pid) + pGroup('仕入先が未設定の商品', none, pid) + pGroup(supName(sid) + 'の商品（利用見込みが低い）', mineLow, pid);
   return h + '<option value="__all">＋ ほかの仕入先の商品も表示する</option>';
 }
+/** 荷姿の選択肢（仕入単価表がある商品だけ） */
+function packOpts(p, sel) {
+  const ts = buyOf(p); if (!ts.length) return '';
+  const u = p['単位'] || '';
+  return '<option value="">荷姿を指定しない（標準の仕入単価）</option>' + ts.map((t) => '<option value="' + esc(t['単価表ID']) + '"' + (t['単価表ID'] === sel ? ' selected' : '') + '>' + esc(packLabel(t, u)) + '　' + yenP(t['単価']) + '/' + esc(u) + (num(t['最低個数']) ? '（' + qtyFmt(t['最低個数']) + '個から）' : '') + '</option>').join('');
+}
+/** 数量に合う荷姿：数量が入り目のちょうど何倍かで、最低個数を満たす中でいちばん大きい袋 */
+function autoPack(p, qty) {
+  const ts = buyOf(p); qty = num(qty); if (!ts.length || !(qty > 0)) return null;
+  const n = (t) => qty / num(t['入り目']); const whole = (t) => Math.abs(n(t) - Math.round(n(t))) < 1e-6 && Math.round(n(t)) >= 1;
+  return ts.find((t) => whole(t) && (!num(t['最低個数']) || n(t) >= num(t['最低個数']))) || ts.find(whole) || null;
+}
 function poLineHtml(pid, sid) {
+  const p = D.pMap[pid];
   return '<div class="line-item po-line"><label style="font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px">商品<select class="pl_p">' + poProdOpts(sid, pid) + '</select></label>' +
     '<label style="font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px">数量<input class="pl_q" type="number" step="any" inputmode="decimal"></label>' +
-    '<label style="font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px">仕入単価<input class="pl_u" type="number" step="any" inputmode="decimal"' + (pid && costOf(D.pMap[pid]) != null ? ' value="' + costOf(D.pMap[pid]) + '"' : '') + '></label><button class="x" data-act="rmpoline" aria-label="削除">×</button></div>';
+    '<label style="font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px">仕入単価<input class="pl_u" type="number" step="any" inputmode="decimal"' + (pid && costOf(D.pMap[pid]) != null ? ' value="' + costOf(D.pMap[pid]) + '"' : '') + '></label><button class="x" data-act="rmpoline" aria-label="削除">×</button>' +
+    '<label class="pl_packw' + (p && buyOf(p).length ? '' : ' hidden') + '" style="grid-column:1/-1;font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px">荷姿（見積書の単価表）<select class="pl_pack" data-auto="1">' + (p ? packOpts(p, '') : '') + '</select><span class="note pl_packnote"></span></label></div>';
 }
 function viewPOForm(q) {
   const pid = q.get('p') || ''; const sid = q.get('s') || (pid && D.pMap[pid] ? D.pMap[pid]['仕入先'] : '') || '';
@@ -1004,6 +1032,13 @@ function viewPOForm(q) {
     '<label>メモ（任意）<textarea id="po_memo" placeholder="発注の方法（電話、メール）、条件など"></textarea></label></section>' +
     '<div class="infobox" id="po_info"></div><button class="btn primary" data-act="createpo">登録する</button></main>';
 }
+function poPackOf(line) { const s = line.querySelector('.pl_pack'); return s && s.value ? D.buyTiers.find((t) => t['単価表ID'] === s.value) || null : null; }
+/** 荷姿を自分で選んでいなければ、数量に合う荷姿と単価を入れる */
+function poPackAuto(line) {
+  const s = line.querySelector('.pl_pack'); const p = D.pMap[line.querySelector('.pl_p').value]; if (!s || !p || !buyOf(p).length || s.dataset.auto !== '1') return;
+  const t = autoPack(p, line.querySelector('.pl_q').value); s.value = t ? t['単価表ID'] : '';
+  line.querySelector('.pl_u').value = t ? num(t['単価']) : (costOf(p) != null ? costOf(p) : '');
+}
 function refreshPOLines() {
   const sid = val('po_s');
   document.querySelectorAll('#po_lines .pl_p').forEach((el) => { const v = el.value === '__all' ? '' : el.value; el.innerHTML = poProdOpts(sid, v); el.value = v; });
@@ -1014,6 +1049,9 @@ function updPOForm() {
   document.querySelectorAll('#po_lines .po-line').forEach((el) => {
     const p = D.pMap[el.querySelector('.pl_p').value];
     el.querySelector('.pl_q').placeholder = p ? (p['単位'] || '') : '';
+    const pn = el.querySelector('.pl_packnote'); const t = poPackOf(el);
+    if (pn) { if (!t) pn.textContent = ''; else { const q = num(el.querySelector('.pl_q').value); const n = q / num(t['入り目']); const whole = Math.abs(n - Math.round(n)) < 1e-6; const mn = num(t['最低個数']);
+      pn.innerHTML = !(q > 0) ? '' : (whole ? esc(packLabel(t, p['単位'])) + ' × ' + Math.round(n) + '個' : '<span style="color:var(--amber);font-weight:700">数量が ' + esc(packLabel(t, p['単位'])) + ' のちょうど何個分になっていません</span>') + (whole && mn && Math.round(n) < mn ? '<span style="color:var(--amber);font-weight:700">　最低個数（' + qtyFmt(mn) + '個）未満のため、別途送料がかかります</span>' : '') + (t['メモ'] ? '<span style="display:block">' + esc(t['メモ']) + '</span>' : ''); } }
     total += num(el.querySelector('.pl_q').value) * num(el.querySelector('.pl_u').value);
   });
   const tt = taxOf([...document.querySelectorAll('#po_lines .po-line')].map((el) => ({ '商品': el.querySelector('.pl_p').value, '数量': el.querySelector('.pl_q').value, '単価': el.querySelector('.pl_u').value })), false);
@@ -1028,7 +1066,8 @@ function updPOForm() {
   document.getElementById('po_info').innerHTML = '<b>登録するとネクストアクションに表示されます</b><span>入荷確認　期日 ' + (plan ? md(plan) : '—') + '</span>' + ship + soon + otherHtml;
 }
 async function createPO() {
-  const lines = [...document.querySelectorAll('#po_lines .po-line')].map((el) => ({ productId: el.querySelector('.pl_p').value, qty: el.querySelector('.pl_q').value, price: el.querySelector('.pl_u').value }));
+  const lines = [...document.querySelectorAll('#po_lines .po-line')].map((el) => { const t = poPackOf(el); const p = D.pMap[el.querySelector('.pl_p').value]; const n = t ? num(el.querySelector('.pl_q').value) / num(t['入り目']) : 0;
+    return { productId: el.querySelector('.pl_p').value, qty: el.querySelector('.pl_q').value, price: el.querySelector('.pl_u').value, pack: t ? packLabel(t, p['単位']) + (Math.abs(n - Math.round(n)) < 1e-6 ? '×' + Math.round(n) : '') : '' }; });
   const payload = { supplierId: val('po_s'), location: val('po_loc'), planned: val('po_plan'), memo: val('po_memo'), lines };
   if (!payload.supplierId) { alert('仕入先を選んでください'); return; }
   if (!lines.some((l) => l.productId && num(l.qty) > 0)) { alert('商品と数量を入力してください'); return; }
@@ -1588,21 +1627,26 @@ async function saveStocktake() {
 function viewProducts() {
   const all = D.products.slice().sort((a, b) => (a['商品名'] || '').localeCompare(b['商品名'] || '', 'ja'));
   const tab = ui.prodTab === '小売' ? '小売' : '卸売';
-  const ps = all.filter((p) => saleCat(p) === tab);
+  const bf = ui.prodBought || 'all';
+  const ps = all.filter((p) => saleCat(p) === tab && (bf === 'all' || (bf === 'yes' ? !!boughtOf(p) : !boughtOf(p) && !D.bomBy[p['商品ID']] && isStockItem(p))));
   const cnt = (c) => all.filter((p) => saleCat(p) === c).length;
   const sub = (t) => '<span class="note" style="display:block;font-weight:400">' + t + '</span>';
-  const rows = ps.map((p) => {
+  const rowOf = (p) => {
     const rv = atBasis(p, '小売単価（円）');
     const main = tab === '小売' ? (rv !== '' ? yenP(rv) + ' /' + esc(basisN(p) === 1 ? (p['単位'] || '') : basisLabel(p)) + sub('税込 ' + yenP(taxIn(p, rv))) : '小売価格 未設定') : priceLabel(p);
     const other = tab === '小売' ? (priceLabel(p) !== '未設定' ? sub('卸売 ' + priceLabel(p)) : '') : (retailLabel(p) ? sub('小売 ' + retailLabel(p)) : '');
     return '<a class="row prow" href="#/product-edit/' + encodeURIComponent(p['商品ID']) + '"' + (truthy(p['販売中']) ? '' : ' style="opacity:.5"') + '><span class="c" style="color:var(--ink);font-weight:500">' + esc(p['商品名']) +
-      (p['栽培区分'] ? '<span class="tag' + (p['栽培区分'] === '有機' ? ' org' : '') + '">' + esc(p['栽培区分']) + '</span>' : '') + (truthy(p['サンプル']) ? '<span class="tag smp">サンプル</span>' : '') +
+      (p['栽培区分'] ? '<span class="tag' + (p['栽培区分'] === '有機' ? ' org' : '') + '">' + esc(p['栽培区分']) + '</span>' : '') + (truthy(p['サンプル']) ? '<span class="tag smp">サンプル</span>' : '') + (!boughtOf(p) && !D.bomBy[p['商品ID']] && p['仕入先'] ? '<span class="tag new">仕入実績なし</span>' : '') +
       sub((D.bomBy[p['商品ID']] ? '原価 ' + yenP(atBasis(p, '仕入単価')) + (basisN(p) !== 1 ? '/' + esc(basisLabel(p)) : '') + '（内訳から計算）' : (supName(p['仕入先']) ? esc(supName(p['仕入先'])) : '仕入先未設定') + (costOf(p) != null ? '・仕入 ' + yenP(atBasis(p, '仕入単価')) + (basisN(p) !== 1 ? '/' + esc(basisLabel(p)) : '') : '')) + '・税率' + (num(p['税率']) === 10 ? '10%' : '8%')) +
-      '</span><span style="text-align:right;flex:none;max-width:55%">' + main + other + (tiersOf(p).length ? sub('ロット価格 ' + tiersOf(p).length + '段階') : '') + '</span></a>';
-  }).join('');
+      '</span><span style="text-align:right;flex:none;max-width:55%">' + main + other + (tiersOf(p).length ? sub('ロット価格 ' + tiersOf(p).length + '段階') : '') + (buyOf(p).length ? sub('仕入単価表 ' + buyOf(p).length + '種類') : '') + '</span></a>';
+  };
+  const rows = ps.filter((p) => !isLow(p)).map(rowOf).join('');
+  const lows = ps.filter(isLow);
+  const bsel = '<select class="search sortsel" id="prod_bought" aria-label="仕入実績で絞り込み">' + [['all', '仕入実績：すべて'], ['yes', '仕入実績あり'], ['no', '仕入実績なし']].map((x) => '<option value="' + x[0] + '"' + (x[0] === bf ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>';
   const seg = '<div class="seg"><button class="' + (tab === '卸売' ? 'on' : '') + '" data-act="ptab" data-v="卸売">卸売（' + cnt('卸売') + '）</button><button class="' + (tab === '小売' ? 'on' : '') + '" data-act="ptab" data-v="小売">小売（' + cnt('小売') + '）</button></div>';
   return top('商品マスタ', { back: true, extra: seg }) + '<main class="view" style="gap:12px">' +
-    '<div class="h2row"><p class="sec-title">' + tab + 'の商品（' + ps.length + '件）</p><span class="note">' + (tab === '小売' ? '小売の販売単価（税抜）' : '卸売の販売単価（税抜）') + '</span></div><div class="card list">' + (rows || '<div class="empty">' + tab + 'の商品はまだありません。商品の編集画面で販売区分を選べます。</div>') + '</div>' +
+    '<div class="h2row"><p class="sec-title">' + tab + 'の商品（' + (ps.length - lows.length) + '件）</p>' + bsel + '</div><div class="note">右側は' + (tab === '小売' ? '小売の販売単価（税抜）' : '卸売の販売単価（税抜）') + 'です。「仕入実績なし」は、発注・入庫・初期在庫の記録がまだない仕入商品です（自社の加工品や配送料などは除く）。</div><div class="card list">' + (rows || '<div class="empty">' + (bf === 'all' ? tab + 'の商品はまだありません。商品の編集画面で販売区分を選べます。' : '該当する商品はありません') + '</div>') + '</div>' +
+    (lows.length ? '<details class="lowbox"' + (ui.prodLowOpen ? ' open' : '') + '><summary>利用見込みが低い商品（' + lows.length + '件）</summary><div class="note">マスタには残していますが、ふだんは使わない商品です。発注や受注の商品の選択肢でも、いちばん下にまとめています。</div><div class="card list">' + lows.map(rowOf).join('') + '</div></details>' : '') +
     '<div class="btns"><button class="btn primary" data-act="open" data-href="#/product-edit/new">＋ 商品を追加</button><a class="btn ghost" href="#/materials">資材マスタ（' + D.materials.length + '件）</a></div></main>';
 }
 function viewProductForm(id) {
@@ -1623,8 +1667,10 @@ function viewProductForm(id) {
     '<label>栽培区分<select data-f="栽培区分">' + [['', '未設定（資材やサービスなど）'], ['有機', '有機'], ['慣行', '慣行']].map((x) => '<option value="' + x[0] + '"' + (x[0] === (p['栽培区分'] || '') ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></label>' +
     '<label class="check"><input type="checkbox" data-f="サンプル"' + (truthy(p['サンプル']) ? ' checked' : '') + '>サンプル（問屋から取り寄せた試供品、お客さまに渡す見本など）</label>' +
     '<label class="check"><input type="checkbox" data-f="販売中"' + (truthy(p['販売中']) ? ' checked' : '') + '>販売中</label>' +
+    '<label>利用見込み<select data-f="利用見込み"><option value=""' + (isLow(p) ? '' : ' selected') + '>ふだん使う</option><option value="低"' + (isLow(p) ? ' selected' : '') + '>低い（マスタには残すが、一覧や選択肢では下にまとめる）</option></select></label>' +
+    (id !== 'new' ? '<div class="note">仕入実績：' + (boughtOf(p) ? 'あり（最後の記録 ' + (boughtOf(p).trim() ? ymd(boughtOf(p)) : '日付なし') + '）' : 'なし（発注・入庫・初期在庫の記録がありません）') + '</div>' : '') +
     '<label class="check"><input type="checkbox" data-f="在庫管理"' + (id === 'new' || isStockItem(p) ? ' checked' : '') + '>在庫を管理する（サービスや配送料は外す）</label></section>' +
-    tierSection(id, p) + bomSection(id) +
+    tierSection(id, p) + buySection(id, p) + bomSection(id) +
     (id !== 'new' ? pcListFor((c) => c['種類'] !== '資材' && c['対象'] === id, '仕入価格の改定') + '<a class="note" href="#/price-edit/new?p=' + encodeURIComponent(id) + '" style="align-self:flex-start">＋ この商品の仕入価格の改定を登録</a>' : '') +
     '<div class="note">輸出（海外の取引先）の請求書は免税になるため、税率の設定は国内の請求書だけに使います。</div><button class="btn primary" data-act="saveprod" data-id="' + esc(id) + '">保存する</button>' +
     (id !== 'new' ? archBtn('prod', id, p) + '<button class="btn ghost" data-act="p2m" data-id="' + esc(id) + '">資材マスタに移す</button><button class="btn danger" data-act="delprod" data-id="' + esc(id) + '">この商品を削除</button><div id="delbox_slot"></div>' : '') + '</main>';
@@ -1644,6 +1690,36 @@ function tierSection(id, p) {
     '<div class="note">注文の数量が「数量（以上）」に達したときの単価を入れます。例：抹茶 10kg以上は 18,000円、20kg以上は 16,500円。単価は上の販売単価と同じ量あたりの金額です。受注の入力で数量を入れると、当てはまる単価が自動で入ります。</div>' +
     '<div id="tier_rows" style="display:flex;flex-direction:column;gap:10px">' + rows + '</div>' +
     '<div class="btns"><button class="btn ghost" data-act="addtier">＋ 価格の段を追加</button></div></section>';
+}
+/* ---------- 仕入単価表（見積書の荷姿ごとの仕入単価） ---------- */
+function buyRowHtml(u, size, price, min, memo) {
+  const kg = u === 'kg' || u === 'g';
+  let su = u, sv = size;
+  if (u === 'kg' && size !== '' && num(size) < 1) { su = 'g'; sv = Math.round(num(size) * 1000 * 100) / 100; }
+  return '<div class="buy-row"><label>入り目（1袋の量）<span class="tk-in"><input class="b2_size" type="number" step="any" min="0" inputmode="decimal" value="' + esc(sv) + '">' +
+    (kg ? '<select class="b2_su">' + ['kg', 'g'].map((x) => '<option' + (x === su ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' : '<span class="u">' + esc(u || '') + '</span>') + '</span></label>' +
+    '<label>仕入単価（円/' + esc(u || '単位') + '、税抜）<input class="b2_price" type="number" step="any" inputmode="decimal" value="' + esc(price) + '"></label>' +
+    '<label>最低個数<input class="b2_min" type="number" step="1" min="0" inputmode="numeric" value="' + esc(min) + '"></label>' +
+    '<button class="x" data-act="rmbuy" aria-label="削除">×</button>' +
+    '<input class="b2_memo" placeholder="メモ（任意）例：2026年10月15日の見積、有効期限6か月" value="' + esc(memo) + '"><span class="note b2_sub"></span></div>';
+}
+function buySection(id, p) {
+  const u = p['単位'] || '';
+  const rows = (id === 'new' ? [] : buyOf(p)).map((t) => buyRowHtml(u, t['入り目'], t['単価'], t['最低個数'], t['メモ'])).join('');
+  return '<section class="card pad form" id="buysec"><div class="h2row"><b style="font-size:14px">仕入単価表（荷姿ごと）</b><span class="note">任意</span></div>' +
+    '<div class="note">問屋の見積書で、袋の大きさによって仕入単価が変わるときに入れます。例：20kg袋 15,000円/kg、1kg袋 15,500円/kg（10個から）。発注の入力で数量を入れると、合う荷姿の単価が自動で入ります。</div>' +
+    '<div id="buy_rows" style="display:flex;flex-direction:column;gap:10px">' + rows + '</div>' +
+    '<div class="btns"><button class="btn ghost" data-act="addbuy">＋ 荷姿を追加</button></div></section>';
+}
+function buyRows() {
+  const u = val2('#pform [data-f="単位"]') || '';
+  return [...document.querySelectorAll('#buy_rows .buy-row')].map((r) => { const su = r.querySelector('.b2_su'); let size = r.querySelector('.b2_size').value; if (size !== '' && su && su.value !== u) size = u === 'kg' ? num(size) / 1000 : num(size) * 1000;
+    return { size: size === '' ? '' : num(size), price: r.querySelector('.b2_price').value, min: r.querySelector('.b2_min').value, memo: r.querySelector('.b2_memo').value.trim() }; });
+}
+function updBuy() {
+  const u = val2('#pform [data-f="単位"]') || '';
+  const bs = buyRows();
+  document.querySelectorAll('#buy_rows .buy-row').forEach((r, i) => { const b = bs[i]; r.querySelector('.b2_sub').textContent = b.size > 0 && b.price !== '' ? '1袋 ' + yenP(b.size * num(b.price)) + '（税抜）' : ''; });
 }
 function tierRows() {
   return [...document.querySelectorAll('#tier_rows .tier-row')].map((r) => ({ min: r.querySelector('.t_min').value, jpy: r.querySelector('.t_jpy').value, eur: r.querySelector('.t_eur').value, memo: r.querySelector('.t_memo').value.trim() }));
@@ -1686,7 +1762,7 @@ function bomSection(id) {
 }
 function val2(sel) { const e = document.querySelector(sel); return e ? e.value : ''; }
 function updBom() {
-  updTiers();
+  updTiers(); updBuy();
   { const pr = document.getElementById('p_retail'); if (pr) { const v = num(val2('#pform [data-f="小売単価（円）"]')); pr.textContent = v ? '税込 ' + yenP(v * (val2('#pform [data-f="税率"]') === '10' ? 1.1 : 1.08)) : '店頭やイベントで売る価格。個人のお客さまの受注で使います。'; } }
   const sec = document.getElementById('bomsec'); if (!sec) return;
   let total = 0; let n = 0;
@@ -2368,11 +2444,13 @@ document.addEventListener('click', async (ev) => {
     case 'savecust': await saveCustomerForm(id); break;
     case 'savesup': { const v = formVals('#supform'); if (!v['仕入先名']) { alert('仕入先名を入力してください'); break; } if (id !== 'new') v['仕入先ID'] = id; if (await write('saveSupplier', v, '保存しました')) go('#/suppliers'); break; }
     case 'delsup': if (confirm('この仕入先を削除しますか。元に戻せません')) { if (await write('deleteSupplier', { id }, '削除しました')) go('#/suppliers'); } break;
-    case 'saveprod': { const v = formVals('#pform'); if (!v['商品名']) { alert('商品名を入力してください'); break; } if (id !== 'new') v['商品ID'] = id; { const n = num(v['基準数量']) > 0 ? num(v['基準数量']) : 1; if (v['基準数量'] !== '' && !(num(v['基準数量']) > 0)) { alert('数量は0より大きい数を入力してください'); break; } ['標準単価（円）', '標準単価（ユーロ）', '仕入単価', '小売単価（円）'].forEach((k) => { if (v[k] !== '' && v[k] != null) v[k] = num(v[k]) / n; }); const tr = tierRows().filter((t) => t.min !== '' || t.jpy !== '' || t.eur !== ''); if (tr.some((t) => !(num(t.min) > 0) || (t.jpy === '' && t.eur === ''))) { alert('ロット価格の段には、数量と単価（円かユーロ）を入れてください。使わない段は × で消してください'); break; } v.tiers = tr.map((t) => ({ min: num(t.min), jpy: t.jpy === '' ? '' : num(t.jpy) / n, eur: t.eur === '' ? '' : num(t.eur) / n, memo: t.memo })); } v.bom = bomRows(); if (v.bom.length) delete v['仕入単価']; if (await write('saveProduct', v, '保存しました')) go('#/products'); break; }
+    case 'saveprod': { const v = formVals('#pform'); if (!v['商品名']) { alert('商品名を入力してください'); break; } if (id !== 'new') v['商品ID'] = id; { const n = num(v['基準数量']) > 0 ? num(v['基準数量']) : 1; if (v['基準数量'] !== '' && !(num(v['基準数量']) > 0)) { alert('数量は0より大きい数を入力してください'); break; } ['標準単価（円）', '標準単価（ユーロ）', '仕入単価', '小売単価（円）'].forEach((k) => { if (v[k] !== '' && v[k] != null) v[k] = num(v[k]) / n; }); const tr = tierRows().filter((t) => t.min !== '' || t.jpy !== '' || t.eur !== ''); if (tr.some((t) => !(num(t.min) > 0) || (t.jpy === '' && t.eur === ''))) { alert('ロット価格の段には、数量と単価（円かユーロ）を入れてください。使わない段は × で消してください'); break; } v.tiers = tr.map((t) => ({ min: num(t.min), jpy: t.jpy === '' ? '' : num(t.jpy) / n, eur: t.eur === '' ? '' : num(t.eur) / n, memo: t.memo })); } const br = buyRows().filter((b) => b.size !== '' || b.price !== '' || b.min !== '' || b.memo); if (br.some((b) => !(b.size > 0) || b.price === '')) { alert('仕入単価表の荷姿には、入り目と仕入単価を入れてください。使わない行は × で消してください'); break; } v.buyTiers = br; v.bom = bomRows(); if (v.bom.length) delete v['仕入単価']; if (await write('saveProduct', v, '保存しました')) go('#/products'); break; }
     case 'addbom': document.getElementById('bom_rows').insertAdjacentHTML('beforeend', bomRowHtml(el.dataset.kind, '', '', el.dataset.id)); updBom(); break;
     case 'rmbom': el.closest('.bom-row').remove(); updBom(); break;
     case 'addtier': document.getElementById('tier_rows').insertAdjacentHTML('beforeend', tierRowHtml('', '', '', '')); updTiers(); markDirty(el); break;
     case 'rmtier': el.closest('.tier-row').remove(); updTiers(); markDirty(el); break;
+    case 'addbuy': document.getElementById('buy_rows').insertAdjacentHTML('beforeend', buyRowHtml(val2('#pform [data-f="単位"]') || '', '', '', '', '')); updBuy(); markDirty(el); break;
+    case 'rmbuy': el.closest('.buy-row').remove(); updBuy(); markDirty(el); break;
     case 'addpjl': document.getElementById('pj_rows').insertAdjacentHTML('beforeend', pjRowHtml(el.dataset.kind, '', '', '')); updPjForm(); markDirty(el); { const r = document.querySelectorAll('#pj_rows .pj-row'); r[r.length - 1].querySelector('.j_item').focus(); } break;
     case 'rmpjl': el.closest('.pj-row').remove(); updPjForm(); markDirty(el); break;
     case 'savemat': { const v = formVals('#matform'); if (!v['資材名']) { alert('資材名を入力してください'); break; } if (id !== 'new') v['資材ID'] = id; if (await write('saveMaterial', v, '保存しました')) go('#/materials'); break; }
@@ -2423,13 +2501,16 @@ document.addEventListener('input', (ev) => {
   if (t.classList && t.classList.contains('l_q')) { const li = t.closest('.line-item'); if (li && li.dataset.auto !== '0') setLinePrice(li); }
   if (t.classList && t.classList.contains('l_u')) { const li = t.closest('.line-item'); if (li) li.dataset.auto = '0'; }
   if (t.closest && (t.closest('#oform') || t.closest('#oe_lines'))) updOrderForm();
+  if (t.classList && t.classList.contains('pl_q')) poPackAuto(t.closest('.po-line'));
   if (t.closest && t.closest('#poform')) updPOForm();
+  if (t.closest && t.closest('#buysec')) updBuy();
   if (t.closest && (t.closest('#bomsec') || t.closest('#pform') || t.closest('#tiersec'))) updBom();
   if (t.closest && t.closest('#pjform')) updPjForm();
   if (t.closest && t.closest('#exform')) updExpForm();
   if (t.id === 'pc_old') t.dataset.touched = '1';
   if (t.closest && t.closest('#pcform')) updPriceForm(t.id);
 });
+document.addEventListener('toggle', (ev) => { if (ev.target.classList && ev.target.classList.contains('lowbox')) ui.prodLowOpen = ev.target.open; }, true);
 document.addEventListener('change', (ev) => {
   const t = ev.target;
   markDirty(t);
@@ -2442,16 +2523,20 @@ document.addEventListener('change', (ev) => {
   if (t.id === 'so_p' || t.id === 'so_loc') { updStockOp(t.id); return; }
   if (t.classList && t.classList.contains('pl_p')) {
     if (t.value === '__all') { t.innerHTML = poProdOpts(val('po_s'), '', true); t.value = ''; t.focus(); return; }
-    const p = D.pMap[t.value]; const u = t.closest('.po-line').querySelector('.pl_u'); if (p && costOf(p) != null) u.value = costOf(p);
+    const p = D.pMap[t.value]; const line = t.closest('.po-line'); const u = line.querySelector('.pl_u'); if (p && costOf(p) != null) u.value = costOf(p);
+    const pk = line.querySelector('.pl_pack'); pk.innerHTML = p ? packOpts(p, '') : ''; pk.dataset.auto = '1'; line.querySelector('.pl_packw').classList.toggle('hidden', !(p && buyOf(p).length)); poPackAuto(line);
     // 仕入先をまだ選んでいなければ、商品マスタの仕入先を入れる
     if (p && !val('po_s') && p['仕入先'] && D.supMap[p['仕入先']]) { document.getElementById('po_s').value = p['仕入先']; refreshPOLines(); }
     updPOForm(); return;
   }
+  if (t.classList && t.classList.contains('pl_pack')) { const line = t.closest('.po-line'); t.dataset.auto = '0'; const bt = poPackOf(line); const p = D.pMap[line.querySelector('.pl_p').value]; line.querySelector('.pl_u').value = bt ? num(bt['単価']) : (costOf(p) != null ? costOf(p) : ''); updPOForm(); return; }
   if (t.id === 'po_s') { refreshPOLines(); updPOForm(); return; }
   if (t.id === 'po_plan') { updPOForm(); return; }
   if (t.closest && t.closest('#bomsec')) { if (t.classList.contains('b_part')) bomUnit(t.closest('.bom-row')); updBom(); return; }
   if (t.closest && t.closest('#pform')) updBom();
   if (t.id === 'order_sort') { ui.orderSort = t.value; try { localStorage.setItem('ip_order_sort', t.value); } catch (e) {} document.getElementById('olist').innerHTML = orderListHtml(); return; }
+  if (t.id === 'prod_bought') { ui.prodBought = t.value; render(); return; }
+  if (t.classList && (t.classList.contains('b2_su'))) { updBuy(); return; }
   if (t.id === 'cust_bill') { ui.custBill = t.value; document.getElementById('clist').innerHTML = custListHtml(); return; }
   if (t.id === 'tk_loc') { if (document.querySelector('#tk_rows .take-row.new') && !confirm('追加した商品はまだ記録していません。拠点を変えると消えます。変えますか')) { t.value = (/[?&]l=([^&]*)/.exec(location.hash) || [])[1] ? decodeURIComponent(/[?&]l=([^&]*)/.exec(location.hash)[1]) : CONFIG.LOCATIONS[0]; return; } go('#/stocktake?l=' + encodeURIComponent(t.value)); return; }
   if (t.id === 'tkn_p') { updTakeNew(); return; }
