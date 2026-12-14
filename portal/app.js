@@ -303,7 +303,7 @@ function buyOf(p) { return (p && D.buyBy && D.buyBy[p['商品ID']]) || []; }
 function packSize(n, u) { n = num(n); if (u === 'kg' && n < 1) return qtyFmt(Math.round(n * 1000 * 100) / 100) + 'g'; return qtyFmt(n) + (u || ''); }
 function packLabel(t, u) { return packSize(t['入り目'], u) + '袋'; }
 const byPName = (a, b) => (a['商品名'] || '').localeCompare(b['商品名'] || '', 'ja');
-function pOpt(p, sel, extra) { return '<option value="' + esc(p['商品ID']) + '"' + (p['商品ID'] === sel ? ' selected' : '') + '>' + esc(p['商品名']) + (extra ? esc(extra(p)) : '') + '</option>'; }
+function pOpt(p, sel, extra) { return '<option value="' + esc(p['商品ID']) + '"' + (p['商品ID'] === sel ? ' selected' : '') + '>' + esc(p['商品名']) + (truthy(p['サンプル']) ? '（サンプル）' : '') + (extra ? esc(extra(p)) : '') + '</option>'; }
 function pGroup(label, ps, sel, extra) { return ps.length ? '<optgroup label="' + esc(label) + '">' + ps.map((p) => pOpt(p, sel, extra)).join('') + '</optgroup>' : ''; }
 /** 商品を仕入先ごとにまとめた選択肢（first の仕入先を先頭、仕入先が未設定のものは最後） */
 function pBySupplier(ps, sel, first, extra) {
@@ -1007,11 +1007,11 @@ function packOpts(p, sel) {
   const u = p['単位'] || '';
   return '<option value="">荷姿を指定しない（標準の仕入単価）</option>' + ts.map((t) => '<option value="' + esc(t['単価表ID']) + '"' + (t['単価表ID'] === sel ? ' selected' : '') + '>' + esc(packLabel(t, u)) + '　' + yenP(t['単価']) + '/' + esc(u) + (num(t['最低個数']) ? '（' + qtyFmt(t['最低個数']) + '個から）' : '') + '</option>').join('');
 }
-/** 数量に合う荷姿：数量が入り目のちょうど何倍かで、最低個数を満たす中でいちばん大きい袋 */
+/** 数量に合う荷姿：数量が入り目のちょうど何倍かになる中で、いちばん大きい袋（単価がいちばん安い）。最低個数に届かないときは画面に注意を出す */
 function autoPack(p, qty) {
   const ts = buyOf(p); qty = num(qty); if (!ts.length || !(qty > 0)) return null;
   const n = (t) => qty / num(t['入り目']); const whole = (t) => Math.abs(n(t) - Math.round(n(t))) < 1e-6 && Math.round(n(t)) >= 1;
-  return ts.find((t) => whole(t) && (!num(t['最低個数']) || n(t) >= num(t['最低個数']))) || ts.find(whole) || null;
+  return ts.find(whole) || null;
 }
 function poLineHtml(pid, sid) {
   const p = D.pMap[pid];
@@ -1707,7 +1707,7 @@ function buySection(id, p) {
   const u = p['単位'] || '';
   const rows = (id === 'new' ? [] : buyOf(p)).map((t) => buyRowHtml(u, t['入り目'], t['単価'], t['最低個数'], t['メモ'])).join('');
   return '<section class="card pad form" id="buysec"><div class="h2row"><b style="font-size:14px">仕入単価表（荷姿ごと）</b><span class="note">任意</span></div>' +
-    '<div class="note">問屋の見積書で、袋の大きさによって仕入単価が変わるときに入れます。例：20kg袋 15,000円/kg、1kg袋 15,500円/kg（10個から）。発注の入力で数量を入れると、合う荷姿の単価が自動で入ります。</div>' +
+    '<div class="note">問屋の見積書で、袋の大きさによって仕入単価が変わるときに入れます。例：20kg袋 15,000円/kg、1kg袋 15,500円/kg（10個から）。発注の入力で数量を入れると、数量がちょうど割り切れる中でいちばん大きい袋を選び、その単価を自動で入れます。最低個数に届かないときは、別途送料の注意を出します。荷姿は発注の画面で選び直せます。</div>' +
     '<div id="buy_rows" style="display:flex;flex-direction:column;gap:10px">' + rows + '</div>' +
     '<div class="btns"><button class="btn ghost" data-act="addbuy">＋ 荷姿を追加</button></div></section>';
 }
