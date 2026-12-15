@@ -612,7 +612,7 @@ function insCash() {
   const proj = {};
   D.orders.forEach((o) => { if (o.cancel || o['請求日'] || !insRegionOk(o)) return; let d = o['出荷日'] || o['出荷予定日'] || todayStr(); if (d < todayStr()) d = todayStr(); let k = String(dueFrom(d, o.c) || '').slice(0, 7); if (!k) return; if (k < cur) k = cur; proj[k] = (proj[k] || 0) + o.yenGross; });
   const rowsD = ms.map((k) => { const c = cashOf(k); const p = proj[k] || 0; return { k, inB: c.inSum, inP: p, out: c.outSum, net: c.inSum + p - c.outSum }; });
-  const maxV = Math.max(1, ...rowsD.map((r) => Math.max(r.inB + r.inP, r.out)));
+  const maxV = Math.max(1, ...rowsD.map((r) => Math.max(r.inB + r.inP, r.out))) * 1.1; // 上に少し余白を残す
   const H = 160, hp = (v) => Math.round(v / maxV * H);
   const chart = '<section class="card"><div class="pad h2row"><h2>今後4か月のお金の出入り（見込み）</h2><span class="note">円・税込</span></div><div class="pad">' +
     '<div class="legend"><span><span class="sw jp"></span>入金（請求済み）</span><span><span class="sw pendsw"></span>入金（請求前の受注）</span><span><span class="sw outsw"></span>出金</span></div>' +
