@@ -842,6 +842,9 @@ function orderSortSel() {
   if (isPC() && ui.orderView === 'list') return '';
   return '<select class="search sortsel" id="order_sort" aria-label="並べ順">' + ORDER_SORTS.map((x) => '<option value="' + x[0] + '"' + (x[0] === ui.orderSort ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>';
 }
+// 次の作業（受注の状態から決める。色は状態と同じ）
+const ORDER_NEXT = { unshipped: '出荷', uninvoiced: '請求', unpaid: '入金確認', done: '完了', cancel: 'キャンセル' };
+// 受注と発注の表は、番号・日付・相手・（固有の列）・内容・金額・次の作業・期日の順にそろえる
 const ORDER_COLS = [
   { k: 'no', label: '受注番号', val: (o) => o.no },
   { k: 'date', label: '受注日', val: (o) => o['受注日'] || '', html: (o) => ymd(o['受注日']) },
@@ -849,8 +852,7 @@ const ORDER_COLS = [
   { k: 'bill', label: '帳合先', val: (o) => (o.c.bill ? o.c.bill['取引先名'] : '') },
   { k: 'sum', label: '内容', val: (o) => o.summary },
   { k: 'amt', label: '金額（税込）', r: true, val: (o) => o.yenGross, html: (o) => money(o.gross, o['通貨']) },
-  { k: 'st', label: '状態', val: (o) => o.step, html: (o) => '<span class="pill ' + ({ unshipped: '', uninvoiced: 'amber', unpaid: 'amber', done: 'green' }[o.status] || '') + '">' + STATUS_LABEL[o.status] + '</span>' },
-  { k: 'next', label: '次の作業', val: (o) => (o.act ? o.act['作業'] : ''), html: (o) => (o.act ? '<span class="nw">' + esc(o.act['作業']) + '</span>' : '') },
+  { k: 'next', label: '次の作業', val: (o) => o.step, html: (o) => '<span class="pill nw ' + ({ unshipped: '', uninvoiced: 'amber', unpaid: 'amber', done: 'green' }[o.status] || '') + '">' + ORDER_NEXT[o.status] + '</span>' },
   { k: 'due', label: '期日', val: (o) => (o.act ? o.act['期日'] : '9'), html: (o) => { if (!o.act) return ''; const dd = actDue(o.act); return '<span class="nw due-' + ({ red: 'red', amber: 'amber' }[dd.cls] || 'normal') + '">' + esc(dd.label) + '</span>'; } },
   { k: 'inv', label: '請求番号', val: (o) => (o.inv ? o.inv['請求番号'] : '') }
 ];
@@ -1186,17 +1188,18 @@ function poCard(x) {
     '<div class="l1"><b>' + esc(x.sup['仕入先名']) + '</b><span class="note" style="flex:none">' + esc(x.no) + '・' + md(x['発注日']) + '</span></div>' +
     '<div class="l2"><span>' + esc(x.summary) + '</span><b>' + yen(x.gross) + '<small class="note" style="font-weight:400"> 税込</small></b></div>' + poSteps(x) + poNext(x) + '</div>';
 }
+// 次の作業（発注の状態から決める。色は状態と同じ）
+const PO_NEXT = { ordered: '入荷確認', unpaid: '支払', done: '完了', cancel: 'キャンセル' };
 const PO_COLS = [
   { k: 'no', label: '発注番号', val: (x) => x.no },
   { k: 'date', label: '発注日', val: (x) => x['発注日'] || '', html: (x) => ymd(x['発注日']) },
   { k: 'sup', label: '仕入先', val: (x) => x.sup['仕入先名'], html: (x) => '<b>' + esc(x.sup['仕入先名']) + '</b>' },
+  { k: 'loc', label: '入荷先', val: (x) => x['入荷先'] || '' },
   { k: 'sum', label: '内容', val: (x) => x.summary },
   { k: 'amt', label: '金額（税込）', r: true, val: (x) => x.gross, html: (x) => yen(x.gross) },
-  { k: 'st', label: '状態', val: (x) => x.step, html: (x) => '<span class="pill ' + ({ ordered: '', unpaid: 'amber', done: 'green' }[x.status] || '') + '">' + PO_STATUS[x.status] + '</span>' },
-  { k: 'loc', label: '入荷先', val: (x) => x['入荷先'] || '' },
-  { k: 'arr', label: '入荷予定・入荷日', val: (x) => x['入荷日'] || x['入荷予定日'] || '', html: (x) => (x['入荷日'] ? '入荷 ' + ymd(x['入荷日']) : x['入荷予定日'] ? '予定 ' + ymd(x['入荷予定日']) : '—') },
-  { k: 'next', label: '次の作業', val: (x) => (x.act ? x.act['作業'] : ''), html: (x) => (x.act ? '<span class="nw">' + esc(x.act['作業']) + '</span>' : '') },
-  { k: 'due', label: '期日', val: (x) => (x.act ? x.act['期日'] : '9'), html: (x) => { if (!x.act) return ''; const dd = actDue(x.act); return '<span class="nw due-' + ({ red: 'red', amber: 'amber' }[dd.cls] || 'normal') + '">' + esc(dd.label) + '</span>'; } }
+  { k: 'next', label: '次の作業', val: (x) => x.step, html: (x) => '<span class="pill nw ' + ({ ordered: '', unpaid: 'amber', done: 'green' }[x.status] || '') + '">' + PO_NEXT[x.status] + '</span>' },
+  { k: 'due', label: '期日', val: (x) => (x.act ? x.act['期日'] : '9'), html: (x) => { if (!x.act) return ''; const dd = actDue(x.act); return '<span class="nw due-' + ({ red: 'red', amber: 'amber' }[dd.cls] || 'normal') + '">' + esc(dd.label) + '</span>'; } },
+  { k: 'arr', label: '入荷予定・入荷日', val: (x) => x['入荷日'] || x['入荷予定日'] || '', html: (x) => (x['入荷日'] ? '入荷 ' + ymd(x['入荷日']) : x['入荷予定日'] ? '予定 ' + ymd(x['入荷予定日']) : '—') }
 ];
 function poListHtml() {
   const chip = PO_CHIPS.find((c) => c[0] === ui.poChip) || PO_CHIPS[0];
