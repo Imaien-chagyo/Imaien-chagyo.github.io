@@ -512,7 +512,7 @@ function insSeg() { const t = ui.insTab || 'cust'; return '<div class="seg">' + 
 
 function viewInsight() {
   const t = ui.insTab || 'cust';
-  const filt = t === 'stock' ? '' : '<div class="toolbar ins-filter">' + insChips('insPeriod', INS_PERIODS, ui.insPeriod || 'fy') + insChips('insRegion', INS_REGIONS, ui.insRegion || 'all') + '</div>';
+  const filt = t === 'stock' ? '<div class="toolbar ins-filter"><span class="note ins-fnote">在庫は今の数量、出荷は直近90日の記録で計算しています（期間と地域の絞り込みはありません）</span></div>' : '<div class="toolbar ins-filter">' + insChips('insPeriod', INS_PERIODS, ui.insPeriod || 'fy') + insChips('insRegion', INS_REGIONS, ui.insRegion || 'all') + '</div>';
   const body = t === 'prod' ? insProducts() : t === 'stock' ? insStock() : t === 'cash' ? insCash() : insCustomers();
   return top('インサイト', { extra: insSeg() }) + '<main class="view wide insight" style="gap:14px">' + filt + body + '</main>';
 }
@@ -538,7 +538,7 @@ function insCustomers() {
   const top5 = active.slice(0, 5).reduce((x, r) => x + r.rev, 0);
   const cnt = (k) => all.filter((r) => r.st === k).length;
   const kpis = '<section class="kpis four">' + insKpi('売上（' + insPeriodLabel() + '、税抜）', man(total), '請求日で数えています') + insKpi('注文のあった取引先', active.length + '社', '新しい取引先 ' + all.filter((r) => r.isNew).length + '社') +
-    insKpi('上位5社の売上の割合', pctTxt(top5, total), active.slice(0, 5).map((r) => esc(r.c['取引先名'])).join('、')) + insKpi('フォローが必要な取引先', (cnt('follow') + cnt('risk')) + '社', '要フォロー ' + cnt('follow') + '・離脱の恐れ ' + cnt('risk'), cnt('risk') ? 'warn-red' : '') + '</section>';
+    insKpi('上位5社の売上の割合', pctTxt(top5, total), active.length ? '1位 ' + esc(active[0].c['取引先名']) + '（' + pctTxt(active[0].rev, total) + '）' : '') + insKpi('フォローが必要な取引先', (cnt('follow') + cnt('risk')) + '社', '要フォロー ' + cnt('follow') + '・離脱の恐れ ' + cnt('risk'), cnt('risk') ? 'warn-red' : '') + '</section>';
   const conc = '<section class="card pad"><div class="h2row"><h2>売上の集中度</h2><span class="note">取引先ごとの売上の割合</span></div><div class="ibars">' +
     active.slice(0, 8).map((r) => '<a class="ibrow" href="#/customer/' + encodeURIComponent(r.cid) + '"><span class="ibl">' + esc(custLabel(r.c)) + '</span>' + insBar(total ? r.rev / total : 0) + '<span class="ibv"><span>' + man(r.rev) + '</span><span>' + pctTxt(r.rev, total) + '</span></span></a>').join('') +
     (active.length > 8 ? '<div class="ibrow"><span class="ibl muted">その他 ' + (active.length - 8) + '社</span>' + insBar(total ? active.slice(8).reduce((x, r) => x + r.rev, 0) / total : 0, 'gray') + '<span class="ibv"><span>' + man(active.slice(8).reduce((x, r) => x + r.rev, 0)) + '</span><span>' + pctTxt(active.slice(8).reduce((x, r) => x + r.rev, 0), total) + '</span></span></div>' : '') +
@@ -614,12 +614,12 @@ function insCash() {
   const rowsD = ms.map((k) => { const c = cashOf(k); const p = proj[k] || 0; return { k, inB: c.inSum, inP: p, out: c.outSum, net: c.inSum + p - c.outSum }; });
   const maxV = Math.max(1, ...rowsD.map((r) => Math.max(r.inB + r.inP, r.out)));
   const H = 160, hp = (v) => Math.round(v / maxV * H);
-  const chart = '<section class="card pad"><div class="h2row"><h2>今後4か月のお金の出入り（見込み）</h2><span class="note">円・税込</span></div>' +
+  const chart = '<section class="card"><div class="pad h2row"><h2>今後4か月のお金の出入り（見込み）</h2><span class="note">円・税込</span></div><div class="pad">' +
     '<div class="legend"><span><span class="sw jp"></span>入金（請求済み）</span><span><span class="sw pendsw"></span>入金（請求前の受注）</span><span><span class="sw outsw"></span>出金</span></div>' +
-    '<div class="cfchart" style="height:' + (H + 20) + 'px">' + rowsD.map((r) => '<a class="cfcol" href="#/cash?m=' + r.k + '"><span class="cfbars" style="height:' + H + 'px"><span class="cfin">' + (r.inP ? '<i class="pend" style="height:' + Math.max(3, hp(r.inP)) + 'px"></i>' : '') + '<i class="in" style="height:' + hp(r.inB) + 'px"></i></span><span class="cfout"><i class="out" style="height:' + hp(r.out) + 'px"></i></span></span><span class="cfl">' + (+r.k.slice(5)) + '月</span></a>').join('') + '</div>' +
+    '<div class="cfchart" style="height:' + (H + 20) + 'px">' + rowsD.map((r) => '<a class="cfcol" href="#/cash?m=' + r.k + '"><span class="cfbars" style="height:' + H + 'px"><span class="cfin">' + (r.inP ? '<i class="pend" style="height:' + Math.max(3, hp(r.inP)) + 'px"></i>' : '') + '<i class="in" style="height:' + hp(r.inB) + 'px"></i></span><span class="cfout"><i class="out" style="height:' + hp(r.out) + 'px"></i></span></span><span class="cfl">' + (+r.k.slice(5)) + '月</span></a>').join('') + '</div></div>' +
     '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>月</th><th class="r">入金（請求済み）</th><th class="r">入金（請求前の受注）</th><th class="r">出金</th><th class="r">差し引き</th></tr></thead><tbody>' +
     rowsD.map((r) => '<tr data-act="open" data-href="#/cash?m=' + r.k + '"><td>' + r.k.slice(0, 4) + '年' + (+r.k.slice(5)) + '月</td><td class="r">' + yen(Math.round(r.inB)) + '</td><td class="r">' + yen(Math.round(r.inP)) + '</td><td class="r">' + yen(Math.round(r.out)) + '</td><td class="r"><b class="' + (r.net < 0 ? 'down' : '') + '">' + (r.net < 0 ? '−' : '') + yen(Math.abs(Math.round(r.net))) + '</b></td></tr>').join('') + '</tbody></table></div>' +
-    '<div class="note">請求済みの入金は支払期日の月、請求前の受注は出荷日（なければ出荷予定日）に請求したとして取引先の支払条件で期日を見込んでいます。今月には、期日を過ぎてまだ入金や支払がないものも含めています。出金はポータルに入っている仕入と経費だけです（家賃や給与などの固定費は入っていません）。</div></section>';
+    '<div class="pad note" style="padding-top:10px">請求済みの入金は支払期日の月、請求前の受注は出荷日（なければ出荷予定日）に請求したとして取引先の支払条件で期日を見込んでいます。今月には、期日を過ぎてまだ入金や支払がないものも含めています。出金はポータルに入っている仕入と経費だけです（家賃や給与などの固定費は入っていません）。</div></section>';
   // 回収の速さ
   const s = insStart(), t = todayStr();
   const paid = D.orders.filter((o) => !o.cancel && o['入金日'] && o['請求日'] && o['入金日'] >= s && o['入金日'] <= t && insRegionOk(o));
@@ -634,9 +634,11 @@ function insCash() {
   const slowT = '<section class="card"><div class="pad h2row"><h2>入金が遅れがちな取引先</h2><span class="note">期日を過ぎた未入金と、期日より遅れた入金</span></div>' + (slow.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>取引先</th><th class="r">期日を過ぎた未入金</th><th class="r">遅れた入金</th><th class="r">平均の遅れ</th></tr></thead><tbody>' +
     slow.map((r) => '<tr data-act="open" data-href="#/customer/' + encodeURIComponent(r.cid) + '"><td>' + esc(custLabel(r.c)) + '</td><td class="r">' + (r.over ? yen(Math.round(r.overAmt)) + '（' + r.over + '件）' : '—') + '</td><td class="r">' + (r.late ? r.late + '件 / ' + r.n + '件' : '—') + '</td><td class="r">' + (r.late ? Math.round(r.days / r.late) + '日' : '—') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="pad empty">遅れている取引先はありません</div>') + '</section>';
   // 売上の構成（月ごと）
-  const months = []; for (let k = s.slice(0, 7); k <= cur; k = shiftMonth(k, 1)) months.push(k);
   const comp = {}; insOrders().forEach((o) => { const k = o['請求日'].slice(0, 7); const r = comp[k] || (comp[k] = { jp: 0, os: 0, wh: 0, rt: 0 }); const ov = isOverseas(o); insLines(o).forEach((l) => { if (ov) r.os += l.rev; else r.jp += l.rev; if (saleCat(l.p) === '小売') r.rt += l.rev; else r.wh += l.rev; }); });
-  const compRows = months.map((k) => { const r = comp[k] || { jp: 0, os: 0, wh: 0, rt: 0 }; const tt = r.jp + r.os; return '<tr><td>' + (+k.slice(5)) + '月</td><td class="r">' + man(tt) + '</td><td class="split2">' + (tt ? '<span class="sbar"><i class="jp" style="flex:' + r.jp + '"></i><i class="os" style="flex:' + r.os + '"></i></span><span class="note">国内 ' + pctTxt(r.jp, tt) + '・海外 ' + pctTxt(r.os, tt) + '</span>' : '<span class="muted">—</span>') + '</td><td class="split2">' + (tt ? '<span class="sbar"><i class="wh" style="flex:' + r.wh + '"></i><i class="rt" style="flex:' + r.rt + '"></i></span><span class="note">卸売 ' + pctTxt(r.wh, tt) + '・小売 ' + pctTxt(r.rt, tt) + '</span>' : '<span class="muted">—</span>') + '</td></tr>'; }).join('');
+  const firstK = Object.keys(comp).sort()[0] || cur;
+  const months = []; for (let k = firstK < s.slice(0, 7) ? s.slice(0, 7) : firstK; k <= cur; k = shiftMonth(k, 1)) months.push(k);
+  const emptyBar = '<span class="sbar"></span><span class="note">まだ請求していません</span>';
+  const compRows = months.map((k) => { const r = comp[k] || { jp: 0, os: 0, wh: 0, rt: 0 }; const tt = r.jp + r.os; return '<tr><td>' + (+k.slice(5)) + '月</td><td class="r">' + man(tt) + '</td><td class="split2">' + (tt ? '<span class="sbar"><i class="jp" style="flex:' + r.jp + '"></i><i class="os" style="flex:' + r.os + '"></i></span><span class="note">国内 ' + pctTxt(r.jp, tt) + '・海外 ' + pctTxt(r.os, tt) + '</span>' : emptyBar) + '</td><td class="split2">' + (tt ? '<span class="sbar"><i class="wh" style="flex:' + r.wh + '"></i><i class="rt" style="flex:' + r.rt + '"></i></span><span class="note">卸売 ' + pctTxt(r.wh, tt) + '・小売 ' + pctTxt(r.rt, tt) + '</span>' : emptyBar) + '</td></tr>'; }).join('');
   const compT = '<section class="card"><div class="pad h2row"><h2>売上の構成（月ごと）</h2><span class="note">税抜・請求日の月</span></div><div class="tbl-wrap"><table class="tbl comp"><thead><tr><th>月</th><th class="r">売上</th><th>国内と海外</th><th>卸売と小売</th></tr></thead><tbody>' + compRows + '</tbody></table></div></section>';
   return kpis + chart + slowT + compT;
 }
