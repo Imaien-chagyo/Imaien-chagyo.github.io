@@ -473,3 +473,5 @@ nav.tabs a.pc-only{display:none}
   .insight .tbl th:first-child{background:#FAFAF7}
 }
 .insight .tbl td:first-child,.insight .tbl th:first-child{white-space:nowrap}
+.insight .kpi small{color:var(--muted);font-weight:400}
+.insight .card>.pad.empty{padding:14px 16px 18px}
