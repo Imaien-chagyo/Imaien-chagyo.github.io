@@ -472,3 +472,4 @@ nav.tabs a.pc-only{display:none}
   .insight .tbl td:first-child,.insight .tbl th:first-child{min-width:11em;position:sticky;left:0;background:#fff;z-index:1;box-shadow:1px 0 0 var(--line)}
   .insight .tbl th:first-child{background:#FAFAF7}
 }
+.insight .tbl td:first-child,.insight .tbl th:first-child{white-space:nowrap}
