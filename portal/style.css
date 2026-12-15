@@ -491,3 +491,5 @@ nav.tabs a.pc-only{display:none}
 .insight .tbl.comp th:first-child,.insight .tbl.comp td:first-child{text-align:center}
 /* 売上の構成（月ごと）：PC では売上の金額を少し左に寄せ、月との間を詰める */
 @media (min-width:1024px){.insight .tbl.comp th:nth-child(2),.insight .tbl.comp td:nth-child(2){padding-right:24px}}
+/* 一覧の表：次の作業と期日を1行で表示する */
+.tbl .nw{white-space:nowrap}

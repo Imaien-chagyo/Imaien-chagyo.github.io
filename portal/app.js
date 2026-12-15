@@ -40,6 +40,16 @@ function due(s) {
   if (d === 1) return { cls: '', label: '明日', over: false };
   return { cls: '', label: md(s), over: false };
 }
+// 出荷準備の表示：出荷予定日までの日数で示す（準備の期日の2日前を過ぎたら黄色、出荷予定日を過ぎたら赤）
+function shipDue(plan) {
+  const d = dayDiff(plan);
+  if (d < 0) return { cls: 'red', label: '出荷予定を' + (-d) + '日超過', over: true };
+  if (d === 0) return { cls: 'amber', label: '出荷は今日', over: false };
+  if (d === 1) return { cls: 'amber', label: '出荷は明日', over: false };
+  return { cls: d <= 2 ? 'amber' : '', label: '出荷は' + md(plan), over: false };
+}
+// ネクストアクションの期日の表示（出荷準備は出荷予定日から、label があればそれを使う）
+function actDue(a) { if (a.shipPlan) return shipDue(a.shipPlan); return a.label ? { cls: a.cls, label: a.label, over: a.over } : due(a['期日']); }
 const WEEK = ['日', '月', '火', '水', '木', '金', '土'];
 function jpDate(s) { const a = s.split('-'); const d = new Date(+a[0], +a[1] - 1, +a[2]); return (+a[1]) + '月' + (+a[2]) + '日（' + WEEK[d.getDay()] + '）'; }
 
@@ -146,6 +156,8 @@ function setData(raw, silent) {
     o.status = o.cancel ? 'cancel' : o['入金日'] ? 'done' : o['請求日'] ? 'unpaid' : o['出荷日'] ? 'uninvoiced' : 'unshipped';
     o.step = { unshipped: 1, uninvoiced: 2, unpaid: 3, done: 4, cancel: 0 }[o.status];
     o.act = d.aMap[o['受注ID']] || null;
+    // 出荷準備の期日は出荷予定日の2日前。表示は出荷予定日までの日数にし、出荷が遅れたときだけ超過にする
+    if (o.act && /^出荷準備/.test(o.act['作業'] || '') && o['出荷予定日']) o.act.shipPlan = o['出荷予定日'];
     o.no = o['受注番号'] || '';
     const first = o.lines[0];
     o.summary = first ? ((d.pMap[first['商品']] || {})['商品名'] || first['商品']) + ' ' + qtyFmt(first['数量']) + ((d.pMap[first['商品']] || {})['単位'] || '') + (o.lines.length > 1 ? ' ほか' + (o.lines.length - 1) + '件' : '') : '明細なし';
@@ -714,7 +726,7 @@ function viewDashPC() {
   const acts = D.actions.concat(D.stockActs || [], D.poActs || [], D.priceActs || [], D.expActs || []).sort((a, b) => (a['期日'] || '9').localeCompare(b['期日'] || '9'));
   const showN = ui.showAllActions ? acts.length : Math.min(acts.length, 10);
   const actRows = acts.slice(0, showN).map((a) => {
-    const dd = a.label ? { cls: a.cls, label: a.label, over: a.over } : due(a['期日']);
+    const dd = actDue(a);
     const href = a.href ? a.href : a['種類'] === '受注' ? '#/order/' + encodeURIComponent(a['参照ID']) : '#/task/' + encodeURIComponent(a['参照ID']);
     return '<a class="row' + (dd.over ? ' over' : '') + '" href="' + href + '"><span class="t">' + esc(a['作業']) + '</span><span class="c">' + esc(a['案件名']) + '</span><span class="pill ' + dd.cls + '">' + esc(dd.label) + '</span></a>';
   }).join('');
@@ -753,7 +765,7 @@ function viewDash() {
   const acts = D.actions.concat(D.stockActs || [], D.poActs || [], D.priceActs || [], D.expActs || []).sort((a, b) => (a['期日'] || '9').localeCompare(b['期日'] || '9'));
   const showN = ui.showAllActions ? acts.length : Math.min(acts.length, 10);
   const actRows = acts.slice(0, showN).map((a) => {
-    const dd = a.label ? { cls: a.cls, label: a.label, over: a.over } : due(a['期日']);
+    const dd = actDue(a);
     const href = a.href ? a.href : a['種類'] === '受注' ? '#/order/' + encodeURIComponent(a['参照ID']) : '#/task/' + encodeURIComponent(a['参照ID']);
     return '<a class="row' + (dd.over ? ' over' : '') + '" href="' + href + '"><span class="t">' + esc(a['作業']) + '</span><span class="c">' + esc(a['案件名']) + '</span><span class="pill ' + dd.cls + '">' + esc(dd.label) + '</span></a>';
   }).join('');
@@ -801,7 +813,7 @@ const ORDER_CHIPS = [['active', '進行中', (o) => ['unshipped', 'uninvoiced', 
 const STATUS_LABEL = { unshipped: '出荷待ち', uninvoiced: '請求待ち', unpaid: '入金待ち', done: '完了', cancel: 'キャンセル' };
 function billNote(c) { return c && c.bill ? '<span class="note billnote">帳合先 ' + esc(c.bill['取引先名']) + '</span>' : ''; }
 function orderCard(o) {
-  const a = o.act; const dd = a ? due(a['期日']) : null;
+  const a = o.act; const dd = a ? actDue(a) : null;
   return '<div class="ocard' + (o.cancel ? ' cancelled' : '') + '" data-act="open" data-href="#/order/' + encodeURIComponent(o['受注ID']) + '">' +
     '<div class="l1"><b>' + esc(custLabel(o.c)) + '</b><span class="note" style="flex:none">' + esc(o.no) + '・' + md(o['受注日']) + '</span></div>' + billNote(o.c) +
     '<div class="l2"><span>' + esc(o.summary) + '</span><b>' + money(o.gross, o['通貨']) + '<small class="note" style="font-weight:400"> ' + (o.exempt ? '免税' : '税込') + '</small></b></div>' + stepsHtml(o) +
@@ -835,7 +847,8 @@ const ORDER_COLS = [
   { k: 'sum', label: '内容', val: (o) => o.summary },
   { k: 'amt', label: '金額（税込）', r: true, val: (o) => o.yenGross, html: (o) => money(o.gross, o['通貨']) },
   { k: 'st', label: '状態', val: (o) => o.step, html: (o) => '<span class="pill ' + ({ unshipped: '', uninvoiced: 'amber', unpaid: 'amber', done: 'green' }[o.status] || '') + '">' + STATUS_LABEL[o.status] + '</span>' },
-  { k: 'next', label: '次の作業', val: (o) => (o.act ? o.act['期日'] : '9'), html: (o) => { if (!o.act) return ''; const dd = due(o.act['期日']); return esc(o.act['作業']) + ' <span class="due-' + ({ red: 'red', amber: 'amber' }[dd.cls] || 'normal') + '">' + esc(dd.label) + '</span>'; } },
+  { k: 'next', label: '次の作業', val: (o) => (o.act ? o.act['作業'] : ''), html: (o) => (o.act ? '<span class="nw">' + esc(o.act['作業']) + '</span>' : '') },
+  { k: 'due', label: '期日', val: (o) => (o.act ? o.act['期日'] : '9'), html: (o) => { if (!o.act) return ''; const dd = actDue(o.act); return '<span class="nw due-' + ({ red: 'red', amber: 'amber' }[dd.cls] || 'normal') + '">' + esc(dd.label) + '</span>'; } },
   { k: 'inv', label: '請求番号', val: (o) => (o.inv ? o.inv['請求番号'] : '') }
 ];
 function orderGroups(list, by) {
@@ -910,7 +923,7 @@ function viewOrder(id) {
   return top(o.no + '　' + (o.c['取引先名'] || ''), { back: true }) + '<main class="view" style="gap:12px">' +
     '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="h2row"><b>' + esc(custLabel(o.c)) + '</b><b style="font-size:17px">' + money(o.gross, cur) + '<small class="note" style="font-weight:400"> ' + (o.exempt ? '免税' : '税込') + '</small></b></div>' +
     (cur !== 'JPY' ? '<div class="note" style="text-align:right">円換算 ' + yen(o.yenGross) + (o['為替レート'] ? '' : '（最新レートで概算）') + '</div>' : '') + stepsHtml(o) +
-    (o.act ? '<div class="nextline"><span class="muted">次の作業</span><span class="due-' + ({ red: 'red', amber: 'amber' }[due(o.act['期日']).cls] || 'normal') + '">' + esc(due(o.act['期日']).label) + '</span><span>' + esc(o.act['作業']) + '</span></div>' : '') + '</section>' +
+    (o.act ? '<div class="nextline"><span class="muted">次の作業</span><span class="due-' + ({ red: 'red', amber: 'amber' }[actDue(o.act).cls] || 'normal') + '">' + esc(actDue(o.act).label) + '</span><span>' + esc(o.act['作業']) + '</span></div>' : '') + '</section>' +
     (actionHtml ? '<section class="card">' + actionHtml + '</section>' : '') + editForm +
     (ui.edit ? '' : '<section class="card"><table class="lines">' + lines + taxRows(o.tx, (v) => money(v, cur)) + '</table></section>') +
     invMismatch(o) + invoiceCard(o) +
@@ -1179,7 +1192,8 @@ const PO_COLS = [
   { k: 'st', label: '状態', val: (x) => x.step, html: (x) => '<span class="pill ' + ({ ordered: '', unpaid: 'amber', done: 'green' }[x.status] || '') + '">' + PO_STATUS[x.status] + '</span>' },
   { k: 'loc', label: '入荷先', val: (x) => x['入荷先'] || '' },
   { k: 'arr', label: '入荷予定・入荷日', val: (x) => x['入荷日'] || x['入荷予定日'] || '', html: (x) => (x['入荷日'] ? '入荷 ' + ymd(x['入荷日']) : x['入荷予定日'] ? '予定 ' + ymd(x['入荷予定日']) : '—') },
-  { k: 'next', label: '次の作業', val: (x) => (x.act ? x.act['期日'] : '9'), html: (x) => { if (!x.act) return ''; const dd = due(x.act['期日']); return esc(x.act['作業']) + ' <span class="due-' + ({ red: 'red', amber: 'amber' }[dd.cls] || 'normal') + '">' + esc(dd.label) + '</span>'; } }
+  { k: 'next', label: '次の作業', val: (x) => (x.act ? x.act['作業'] : ''), html: (x) => (x.act ? '<span class="nw">' + esc(x.act['作業']) + '</span>' : '') },
+  { k: 'due', label: '期日', val: (x) => (x.act ? x.act['期日'] : '9'), html: (x) => { if (!x.act) return ''; const dd = actDue(x.act); return '<span class="nw due-' + ({ red: 'red', amber: 'amber' }[dd.cls] || 'normal') + '">' + esc(dd.label) + '</span>'; } }
 ];
 function poListHtml() {
   const chip = PO_CHIPS.find((c) => c[0] === ui.poChip) || PO_CHIPS[0];
