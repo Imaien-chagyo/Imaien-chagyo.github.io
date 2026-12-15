@@ -38,15 +38,18 @@ function due(s) {
   if (d < 0) return { cls: 'red', label: (-d) + '日超過', over: true };
   if (d === 0) return { cls: 'amber', label: '今日', over: false };
   if (d === 1) return { cls: '', label: '明日', over: false };
+  if (d === 2) return { cls: '', label: '2日後', over: false };
   return { cls: '', label: md(s), over: false };
 }
-// 出荷準備の表示：出荷予定日までの日数で示す（準備の期日の2日前を過ぎたら黄色、出荷予定日を過ぎたら赤）
+// 出荷準備の期日の表示：出荷予定日を基準に、今日・明日・2日後・日付・N日超過で示す
+// （準備の期日である2日前を過ぎたら黄色、出荷予定日を過ぎたら赤）
 function shipDue(plan) {
   const d = dayDiff(plan);
-  if (d < 0) return { cls: 'red', label: '出荷予定を' + (-d) + '日超過', over: true };
-  if (d === 0) return { cls: 'amber', label: '出荷は今日', over: false };
-  if (d === 1) return { cls: 'amber', label: '出荷は明日', over: false };
-  return { cls: d <= 2 ? 'amber' : '', label: '出荷は' + md(plan), over: false };
+  if (d < 0) return { cls: 'red', label: (-d) + '日超過', over: true };
+  if (d === 0) return { cls: 'amber', label: '今日', over: false };
+  if (d === 1) return { cls: 'amber', label: '明日', over: false };
+  if (d === 2) return { cls: 'amber', label: '2日後', over: false };
+  return { cls: '', label: md(plan), over: false };
 }
 // ネクストアクションの期日の表示（出荷準備は出荷予定日から、label があればそれを使う）
 function actDue(a) { if (a.shipPlan) return shipDue(a.shipPlan); return a.label ? { cls: a.cls, label: a.label, over: a.over } : due(a['期日']); }
