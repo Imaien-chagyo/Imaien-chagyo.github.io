@@ -479,3 +479,11 @@ nav.tabs a.pc-only{display:none}
 .insight .tbl.fixed{table-layout:fixed}
 .insight .tbl.fixed td:first-child,.insight .tbl.fixed th:first-child{overflow:hidden;text-overflow:ellipsis}
 .tbl.comp td.split2{min-width:0}
+/* 月別の売上：棒にカーソルを合わせたときの吹き出し */
+.fytip{position:absolute;top:6px;z-index:5;min-width:180px;background:#fff;border:1px solid var(--line2);border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.12);padding:10px 12px;font-size:12px;pointer-events:none;display:flex;flex-direction:column;gap:3px}
+.fytip .tt{font-weight:700;font-size:13px;margin-bottom:2px}
+.fytip>div:not(.tt):not(.go){display:flex;justify-content:space-between;gap:16px}
+.fytip>div span{color:var(--muted)}
+.fytip .sum{border-top:1px solid var(--line);padding-top:3px}
+.fytip .go{color:var(--green);font-size:11px;margin-top:4px}
+.fycol{cursor:pointer}

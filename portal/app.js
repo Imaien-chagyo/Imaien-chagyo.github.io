@@ -671,17 +671,16 @@ function viewDashPC() {
   const selK = ui.fySel && months.indexOf(ui.fySel) >= 0 ? ui.fySel : (cur >= months[0] && cur <= months[11] ? cur : months[0]);
   const cols = vals.map((v) => {
     const hj = hpx(v.jp), ho = hpx(v.os), hp = v.pend > 0 ? Math.max(3, hpx(v.pend)) : 0;
-    return '<button class="fycol' + (v.k === selK ? ' sel' : '') + (v.future && !v.pend ? ' future' : '') + '" data-act="fymonth" data-k="' + v.k + '" aria-label="' + (+v.k.slice(5)) + '月 国内' + man(v.jp) + ' 海外' + man(v.os) + (v.pend ? ' 請求予定' + man(v.pend) : '') + '">' +
+    return '<button class="fycol' + (v.k === selK ? ' sel' : '') + '" data-act="fygo" data-k="' + v.k + '" aria-label="' + (+v.k.slice(5)) + '月 国内' + man(v.jp) + ' 海外' + man(v.os) + (v.pend ? ' 請求予定' + man(v.pend) : '') + '">' +
       '<span class="stack">' + (hp ? '<i class="pend" style="height:' + hp + 'px"></i>' : '') + (ho ? '<i class="os' + (hp ? ' nocap' : '') + '" style="height:' + ho + 'px"></i>' : '') + (hj ? '<i class="jp' + (ho || hp ? '' : ' cap') + '" style="height:' + hj + 'px"></i>' : '') + '</span>' +
       (v.prev ? '<em class="prev" style="bottom:' + hpx(v.prev) + 'px"></em>' : '') + '</button>';
   }).join('');
   const chart = '<section class="card pad fychart"><div class="h2row"><h2>月別の売上　' + fyStart().slice(0, 4) + '年度（2月〜翌1月）</h2><span class="note">万円・税抜・請求ベース</span></div>' +
     '<div class="legend"><span><span class="sw jp"></span>国内</span><span><span class="sw os"></span>海外</span><span><span class="sw pendsw"></span>請求予定（未請求）</span><span><span class="sw prevsw"></span>前年度の同じ月</span><span class="ro" id="fyread">' + fyReadout(vals.find((v) => v.k === selK)) + '</span></div>' +
     '<div class="chart big"><div class="yax" style="height:' + H + 'px">' + [4, 3, 2, 1, 0].map((i) => '<span>' + Math.round(step * i / 10000).toLocaleString('ja-JP') + '</span>').join('') + '</div>' +
-    '<div style="flex:1;display:flex;flex-direction:column"><div class="plot" style="height:' + H + 'px">' + [0, 25, 50, 75].map((p) => '<div class="grid" style="top:' + p + '%"></div>').join('') + cols + '</div>' +
+    '<div style="flex:1;display:flex;flex-direction:column"><div class="plot" id="fyplot" style="height:' + H + 'px">' + [0, 25, 50, 75].map((p) => '<div class="grid" style="top:' + p + '%"></div>').join('') + cols + '<div class="fytip hidden" id="fytip"></div></div>' +
     '<div class="xl" style="grid-template-columns:repeat(12,minmax(0,1fr))">' + months.map((k) => '<span class="' + (k === selK ? 'sel' : '') + (k > cur ? ' muted2' : '') + '">' + (+k.slice(5)) + '月</span>').join('') + '</div></div></div>' +
-    '<div class="note">今年度の国内 ' + man(vals.reduce((x, v) => x + v.jp, 0)) + '・海外 ' + man(vals.reduce((x, v) => x + v.os, 0)) + '。ユーロの売上は請求日の為替レートで円に換算しています。点線は、まだ請求していない受注（キャンセル以外）の金額です。出荷日（なければ出荷予定日）の月に置き、前の月から残っているものは今月に含めています。</div>' +
-    '<div class="btns"><a class="btn ghost" href="#/cash?m=' + selK + '">' + (+selK.slice(5)) + '月の入金と出金を見る ›</a></div></section>';
+    '<div class="note">今年度の国内 ' + man(vals.reduce((x, v) => x + v.jp, 0)) + '・海外 ' + man(vals.reduce((x, v) => x + v.os, 0)) + '。ユーロの売上は請求日の為替レートで円に換算しています。点線は、まだ請求していない受注（キャンセル以外）の金額です。出荷日（なければ出荷予定日）の月に置き、前の月から残っているものは今月に含めています。月を押すと、その月の入金と出金のページを開きます。</div></section>';
   ui._fyVals = vals;
 
   // D：入金待ちを経過日数で分ける
@@ -741,7 +740,7 @@ function viewDash() {
   const sel = ui.sel;
   const chart = '<div class="chart"><div class="yax">' + [3, 2, 1, 0].map((i) => '<span>' + Math.round(step * i / 10000) + '</span>').join('') + '</div>' +
     '<div style="flex:1;display:flex;flex-direction:column"><div class="plot"><div class="grid" style="top:0"></div><div class="grid" style="top:33.3%"></div><div class="grid" style="top:66.6%"></div>' +
-    ms.map((k, i) => '<button class="col' + (i === sel ? ' sel' : '') + '" data-act="selmonth" data-i="' + i + '" aria-label="' + mlabel(k) + ' 売上' + man(vals[i]) + '"><span class="stk">' + (pv[i] ? '<i class="pend" style="height:' + Math.max(3, Math.round(pv[i] / top3 * 140)) + 'px"></i>' : '') + '<i' + (pv[i] ? ' class="nocap"' : '') + ' style="height:' + Math.round(vals[i] / top3 * 140) + 'px"></i></span></button>').join('') +
+    ms.map((k, i) => '<button class="col' + (i === sel ? ' sel' : '') + '" data-act="selmonth" data-i="' + i + '" data-k="' + k + '" aria-label="' + mlabel(k) + ' 売上' + man(vals[i]) + '"><span class="stk">' + (pv[i] ? '<i class="pend" style="height:' + Math.max(3, Math.round(pv[i] / top3 * 140)) + 'px"></i>' : '') + '<i' + (pv[i] ? ' class="nocap"' : '') + ' style="height:' + Math.round(vals[i] / top3 * 140) + 'px"></i></span></button>').join('') +
     '</div><div class="xl" style="grid-template-columns:repeat(6,minmax(0,1fr))">' + ms.map((k, i) => '<span class="' + (i === sel ? 'sel' : '') + '">' + mlabel(k) + '</span>').join('') + '</div></div></div>';
 
   const unpaid = D.orders.filter((o) => o.status === 'unpaid');
@@ -764,7 +763,7 @@ function viewDash() {
     '<section class="kpis"><div class="kpi"><span>' + mlabel(cur) + 'の売上</span><b>' + man(vals[5]) + '</b></div><div class="kpi"><span>' + mlabel(ms[4]) + 'の売上</span><b>' + man(vals[4]) + '</b></div><div class="kpi" title="' + esc(fyLabel()) + '"><span>今年度の累計</span><b>' + man(fyTotal) + '</b></div></section>' +
     '<div class="dcols"><div class="dcol">' +
     '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="h2row"><h2>月別の売上</h2><span class="note">万円・税抜・請求ベース</span></div>' +
-    '<div class="legend"><span><span class="sw"></span>売上</span><span><span class="sw pendsw"></span>請求予定</span><span class="ro">' + mlabel(ms[sel]) + '：' + man(vals[sel]) + (pv[sel] ? '＋予定 ' + man(pv[sel]) : '') + '</span></div>' + chart + '<div class="note">点線は、まだ請求していない受注の金額です（今月の分）。</div><div class="btns"><a class="btn ghost" href="#/cash?m=' + ms[sel] + '" style="min-height:40px">' + mlabel(ms[sel]) + 'の入金と出金 ›</a><a class="btn ghost" href="#/insight" style="min-height:40px">インサイト ›</a></div></section>' +
+    '<div class="legend"><span><span class="sw"></span>売上</span><span><span class="sw pendsw"></span>請求予定</span><span class="ro">' + mlabel(ms[sel]) + '：' + man(vals[sel]) + (pv[sel] ? '＋予定 ' + man(pv[sel]) : '') + '</span></div>' + chart + '<div class="note">点線は、まだ請求していない受注の金額です（今月の分）。月をタップすると金額が出て、もう一度タップするとその月の入金と出金のページを開きます。</div><a class="btn ghost" href="#/insight" style="min-height:40px">インサイト（取引先・商品・在庫・お金の分析）を見る ›</a></section>' +
     cashCard(cur) +
     stockWarnCard() + '</div><div class="dcol">' +
     '<section style="display:flex;flex-direction:column;gap:8px"><div class="h2row"><p class="sec-title">ネクストアクション</p><span class="note">' + acts.length + '件・期日が近い順</span></div>' +
@@ -2593,7 +2592,8 @@ document.addEventListener('click', async (ev) => {
     case 'open': go(el.dataset.href); break;
     case 'reload': await refresh(true); break;
     case 'logout': logout(); break;
-    case 'selmonth': ui.sel = +el.dataset.i; render(); break;
+    case 'selmonth': if (ui.sel === +el.dataset.i && el.dataset.k) { go('#/cash?m=' + el.dataset.k); break; } ui.sel = +el.dataset.i; render(); break;
+    case 'fygo': ui.fySel = el.dataset.k; go('#/cash?m=' + el.dataset.k); break;
     case 'fymonth': ui.fySel = el.dataset.k; render(); break;
     case 'instab': ui.insTab = el.dataset.v; render(); break;
     case 'inschip': ui[el.dataset.k] = el.dataset.v; render(); break;
@@ -2729,12 +2729,25 @@ function val(id) { const e = document.getElementById(id); return e ? e.value : '
 document.addEventListener('mouseover', (ev) => {
   const c = ev.target.closest && ev.target.closest('.fycol'); const r = document.getElementById('fyread');
   if (!c || !r || !ui._fyVals) return;
-  r.textContent = fyReadout(ui._fyVals.find((v) => v.k === c.dataset.k));
+  const v = ui._fyVals.find((x) => x.k === c.dataset.k);
+  r.textContent = fyReadout(v);
+  const tip = document.getElementById('fytip'), plot = document.getElementById('fyplot');
+  if (tip && plot && v) {
+    const ln = (a, b, cls) => '<div class="' + (cls || '') + '"><span>' + a + '</span><b>' + b + '</b></div>';
+    tip.innerHTML = '<div class="tt">' + v.k.slice(0, 4) + '年' + (+v.k.slice(5)) + '月</div>' + ln('国内', man(v.jp)) + ln('海外', man(v.os)) + ln('計', man(v.jp + v.os), 'sum') +
+      (v.pend ? ln('請求予定', man(v.pend) + '（' + v.pendN + '件）') : '') + ln('前年度の同じ月', v.prev ? man(v.prev) : 'なし', 'prev') + '<div class="go">クリックで入金と出金を見る</div>';
+    tip.classList.remove('hidden');
+    // 棒が隠れないように、グラフの右半分の月は棒の左側、左半分の月は棒の右側に出す
+    const w = tip.offsetWidth, right = c.offsetLeft + c.offsetWidth / 2 > plot.clientWidth / 2;
+    const x = right ? c.offsetLeft - w - 6 : c.offsetLeft + c.offsetWidth + 6;
+    tip.style.left = Math.max(0, Math.min(plot.clientWidth - w, x)) + 'px';
+  }
 });
 document.addEventListener('mouseout', (ev) => {
   const c = ev.target.closest && ev.target.closest('.fychart'); const r = document.getElementById('fyread');
   if (!c || !r || !ui._fyVals || (ev.relatedTarget && c.contains(ev.relatedTarget))) return;
   const sel = document.querySelector('.fycol.sel'); r.textContent = fyReadout(ui._fyVals.find((v) => sel && v.k === sel.dataset.k));
+  const tip = document.getElementById('fytip'); if (tip) tip.classList.add('hidden');
 });
 function markDirty(t) { if (t && t.closest && t.closest('main.view') && !t.classList.contains('search') && !t.dataset.input) ui.dirty = true; }
 document.addEventListener('input', (ev) => {
