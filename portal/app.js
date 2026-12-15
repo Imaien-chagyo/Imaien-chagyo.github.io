@@ -680,7 +680,8 @@ function viewDashPC() {
     '<div class="chart big"><div class="yax" style="height:' + H + 'px">' + [4, 3, 2, 1, 0].map((i) => '<span>' + Math.round(step * i / 10000).toLocaleString('ja-JP') + '</span>').join('') + '</div>' +
     '<div style="flex:1;display:flex;flex-direction:column"><div class="plot" style="height:' + H + 'px">' + [0, 25, 50, 75].map((p) => '<div class="grid" style="top:' + p + '%"></div>').join('') + cols + '</div>' +
     '<div class="xl" style="grid-template-columns:repeat(12,minmax(0,1fr))">' + months.map((k) => '<span class="' + (k === selK ? 'sel' : '') + (k > cur ? ' muted2' : '') + '">' + (+k.slice(5)) + '月</span>').join('') + '</div></div></div>' +
-    '<div class="note">今年度の国内 ' + man(vals.reduce((x, v) => x + v.jp, 0)) + '・海外 ' + man(vals.reduce((x, v) => x + v.os, 0)) + '。ユーロの売上は請求日の為替レートで円に換算しています。点線は、まだ請求していない受注（キャンセル以外）の金額です。出荷日（なければ出荷予定日）の月に置き、前の月から残っているものは今月に含めています。</div></section>';
+    '<div class="note">今年度の国内 ' + man(vals.reduce((x, v) => x + v.jp, 0)) + '・海外 ' + man(vals.reduce((x, v) => x + v.os, 0)) + '。ユーロの売上は請求日の為替レートで円に換算しています。点線は、まだ請求していない受注（キャンセル以外）の金額です。出荷日（なければ出荷予定日）の月に置き、前の月から残っているものは今月に含めています。</div>' +
+    '<div class="btns"><a class="btn ghost" href="#/cash?m=' + selK + '">' + (+selK.slice(5)) + '月の入金と出金を見る ›</a></div></section>';
   ui._fyVals = vals;
 
   // D：入金待ちを経過日数で分ける
@@ -763,7 +764,7 @@ function viewDash() {
     '<section class="kpis"><div class="kpi"><span>' + mlabel(cur) + 'の売上</span><b>' + man(vals[5]) + '</b></div><div class="kpi"><span>' + mlabel(ms[4]) + 'の売上</span><b>' + man(vals[4]) + '</b></div><div class="kpi" title="' + esc(fyLabel()) + '"><span>今年度の累計</span><b>' + man(fyTotal) + '</b></div></section>' +
     '<div class="dcols"><div class="dcol">' +
     '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="h2row"><h2>月別の売上</h2><span class="note">万円・税抜・請求ベース</span></div>' +
-    '<div class="legend"><span><span class="sw"></span>売上</span><span><span class="sw pendsw"></span>請求予定</span><span class="ro">' + mlabel(ms[sel]) + '：' + man(vals[sel]) + (pv[sel] ? '＋予定 ' + man(pv[sel]) : '') + '</span></div>' + chart + '<div class="note">点線は、まだ請求していない受注の金額です（今月の分）。</div><a class="btn ghost" href="#/insight" style="min-height:40px">インサイト（取引先・商品・在庫・お金の分析）を見る ›</a></section>' +
+    '<div class="legend"><span><span class="sw"></span>売上</span><span><span class="sw pendsw"></span>請求予定</span><span class="ro">' + mlabel(ms[sel]) + '：' + man(vals[sel]) + (pv[sel] ? '＋予定 ' + man(pv[sel]) : '') + '</span></div>' + chart + '<div class="note">点線は、まだ請求していない受注の金額です（今月の分）。</div><div class="btns"><a class="btn ghost" href="#/cash?m=' + ms[sel] + '" style="min-height:40px">' + mlabel(ms[sel]) + 'の入金と出金 ›</a><a class="btn ghost" href="#/insight" style="min-height:40px">インサイト ›</a></div></section>' +
     cashCard(cur) +
     stockWarnCard() + '</div><div class="dcol">' +
     '<section style="display:flex;flex-direction:column;gap:8px"><div class="h2row"><p class="sec-title">ネクストアクション</p><span class="note">' + acts.length + '件・期日が近い順</span></div>' +
