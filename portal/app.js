@@ -49,6 +49,7 @@ const ICON = {
   orders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M9 10h6M9 14h6M9 18h4"/></svg>',
   stock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>',
   master: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>',
+  insight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/><circle cx="20" cy="8" r="1.2" fill="currentColor"/></svg>',
   input: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>',
   reload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>'
@@ -347,11 +348,12 @@ function tabOf(p) {
   if (/^(stock|stock-item|stock-op|stocktake|stock-value)$/.test(k)) return 'stock';
   if (/^(masters|archive|products|product-edit|suppliers|supplier-edit|materials|material-edit|prices|price|price-edit)$/.test(k)) return 'master';
   if (/^(input|task|task-edit|expenses|expense)$/.test(k)) return 'input';
+  if (k === 'insight') return 'insight';
   return 'dash';
 }
 function nav(active) {
-  const t = [['dash', '#/', 'ダッシュボード'], ['sales', '#/sales', '営業'], ['orders', '#/orders', '受発注'], ['stock', '#/stock', '在庫'], ['master', '#/masters', 'マスタ'], ['input', '#/input', '入力']];
-  return '<nav class="tabs"><div class="brand">今井園ポータル</div>' + t.map((x) => '<a href="' + x[1] + '" class="' + (x[0] === active ? 'on' : '') + '">' + ICON[x[0]] + (x[0] === 'dash' ? '<span class="lg">' + x[2] + '</span><span class="sm">ホーム</span>' : '<span>' + x[2] + '</span>') + '</a>').join('') + '</nav>';
+  const t = [['dash', '#/', 'ダッシュボード'], ['sales', '#/sales', '営業'], ['orders', '#/orders', '受発注'], ['stock', '#/stock', '在庫'], ['insight', '#/insight', 'インサイト'], ['master', '#/masters', 'マスタ'], ['input', '#/input', '入力']];
+  return '<nav class="tabs"><div class="brand">今井園ポータル</div>' + t.map((x) => '<a href="' + x[1] + '" class="' + (x[0] === active ? 'on' : '') + (x[0] === 'insight' ? ' pc-only' : '') + '">' + ICON[x[0]] + (x[0] === 'dash' ? '<span class="lg">' + x[2] + '</span><span class="sm">ホーム</span>' : '<span>' + x[2] + '</span>') + '</a>').join('') + '</nav>';
 }
 function top(title, opt) {
   opt = opt || {};
@@ -382,6 +384,7 @@ function render() {
     case 'stock-op': html = viewStockOp(p[1] || 'in', r.q); break;
     case 'stock-value': html = viewStockValue(); break;
     case 'cash': html = viewCash(r.q); break;
+    case 'insight': html = viewInsight(); break;
     case 'stocktake': html = viewStocktake(r.q.get('l') || CONFIG.LOCATIONS[0]); break;
     case 'masters': html = viewMasters(); break;
     case 'archive': html = viewArchive(); break;
@@ -490,6 +493,154 @@ function viewCash(q) {
     sec('支払済み（仕入・経費）', r.outDone, r.outDoneSum, 'この月の支払はありません') + sec('支払予定（仕入の支払期日、立替の精算）', r.outPlan, r.outPlanSum, '支払予定はありません') +
     '<div class="note">経費は、法人カードや現金なども経費の日付の月に出ていくお金として数えます（カードの引き落とし月とはずれることがあります）。個人立替は精算した月に数え、未精算のものはその月の末日を予定にしています。発注で支払期日がまだないものは、入荷予定日の翌月末を見込みにしています。</div></main>';
 }
+/* ===================== インサイト（取引先、商品、在庫、お金） ===================== */
+const INS_TABS = [['cust', '取引先'], ['prod', '商品'], ['stock', '在庫'], ['cash', 'お金']];
+const INS_PERIODS = [['fy', '今年度'], ['3m', '直近3か月'], ['12m', '直近12か月']];
+const INS_REGIONS = [['all', 'すべて'], ['jp', '国内'], ['os', '海外']];
+function insStart() { const cur = todayStr().slice(0, 7); const p = ui.insPeriod || 'fy'; return (p === '3m' ? shiftMonth(cur, -2) : p === '12m' ? shiftMonth(cur, -11) : fyStart()) + '-01'; }
+function insPeriodLabel() { return (INS_PERIODS.find((x) => x[0] === (ui.insPeriod || 'fy')) || INS_PERIODS[0])[1]; }
+function insRegionOk(o) { const r = ui.insRegion || 'all'; return r === 'all' || (r === 'os') === isOverseas(o); }
+/** 期間内に請求した受注（キャンセル以外、地域の絞り込みつき） */
+function insOrders() { const s = insStart(), t = todayStr(); return D.orders.filter((o) => !o.cancel && o['請求日'] && o['請求日'] >= s && o['請求日'] <= t && insRegionOk(o)); }
+/** 明細ごとの売上（税抜の円）と原価（商品マスタの仕入単価。未設定なら null） */
+function insLines(o) { const rate = o.rate || 1; return o.lines.map((l) => { const p = D.pMap[l['商品']] || {}; const c = costOf(p); const q = num(l['数量']); return { pid: l['商品'], p, qty: q, rev: q * num(l['単価']) * rate, cost: c == null ? null : q * c }; }); }
+function pctTxt(a, b) { return b ? Math.round(a / b * 1000) / 10 + '%' : '—'; }
+function insKpi(label, value, sub, cls) { return '<div class="kpi kpi-l' + (cls ? ' ' + cls : '') + '"><span>' + label + '</span><b>' + value + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'; }
+function insChips(key, list, cur) { return '<div class="chips">' + list.map((c) => '<button class="chip' + (c[0] === cur ? ' on' : '') + '" data-act="inschip" data-k="' + key + '" data-v="' + c[0] + '">' + c[1] + (c[2] != null ? ' ' + c[2] : '') + '</button>').join('') + '</div>'; }
+function insBar(share, cls) { return '<span class="ibar"><i class="' + (cls || '') + '" style="width:' + Math.max(0, Math.min(100, share * 100)).toFixed(1) + '%"></i></span>'; }
+function insSeg() { const t = ui.insTab || 'cust'; return '<div class="seg">' + INS_TABS.map((x) => '<button class="' + (x[0] === t ? 'on' : '') + '" data-act="instab" data-v="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>'; }
+
+function viewInsight() {
+  const t = ui.insTab || 'cust';
+  const filt = t === 'stock' ? '' : '<div class="toolbar ins-filter">' + insChips('insPeriod', INS_PERIODS, ui.insPeriod || 'fy') + insChips('insRegion', INS_REGIONS, ui.insRegion || 'all') + '</div>';
+  const body = t === 'prod' ? insProducts() : t === 'stock' ? insStock() : t === 'cash' ? insCash() : insCustomers();
+  return top('インサイト', { extra: insSeg() }) + '<main class="view wide insight" style="gap:14px">' + filt + body + '</main>';
+}
+
+/* ---------- 取引先 ---------- */
+const INS_ST = { ok: ['順調', ''], follow: ['要フォロー', 'amber'], risk: ['離脱の恐れ', 'red'], once: ['注文1回のみ', 'gray'] };
+function insCustomerStats() {
+  const s = insStart(); const period = insOrders(); const by = {};
+  const row = (cid) => by[cid] || (by[cid] = { cid, c: D.cMap[cid] || { '取引先名': cid }, rev: 0, rk: 0, cost: 0, n: 0, dates: [] });
+  D.orders.forEach((o) => { if (o.cancel || !insRegionOk(o)) return; const r = row(o['取引先']); if (o['受注日']) r.dates.push(o['受注日']); });
+  period.forEach((o) => { const r = row(o['取引先']); r.n++; insLines(o).forEach((l) => { r.rev += l.rev; if (l.cost != null) { r.rk += l.rev; r.cost += l.cost; } }); });
+  return Object.keys(by).map((k) => by[k]).filter((r) => r.dates.length).map((r) => {
+    const ds = [...new Set(r.dates)].sort(); r.first = ds[0]; r.last = ds[ds.length - 1]; r.since = -dayDiff(r.last); r.orders = ds.length;
+    const gaps = []; for (let i = 1; i < ds.length; i++) gaps.push(Math.round((new Date(ds[i]) - new Date(ds[i - 1])) / 864e5));
+    gaps.sort((a, b) => a - b); r.gap = gaps.length ? Math.max(7, gaps[Math.floor(gaps.length / 2)]) : null;
+    r.st = !r.gap ? 'once' : r.since <= r.gap * 1.5 ? 'ok' : r.since <= r.gap * 3 ? 'follow' : 'risk';
+    r.isNew = r.first >= s; return r;
+  });
+}
+function insCustomers() {
+  const all = insCustomerStats(); const total = all.reduce((x, r) => x + r.rev, 0);
+  const active = all.filter((r) => r.rev > 0).sort((a, b) => b.rev - a.rev);
+  const top5 = active.slice(0, 5).reduce((x, r) => x + r.rev, 0);
+  const cnt = (k) => all.filter((r) => r.st === k).length;
+  const kpis = '<section class="kpis four">' + insKpi('売上（' + insPeriodLabel() + '、税抜）', man(total), '請求日で数えています') + insKpi('注文のあった取引先', active.length + '社', '新しい取引先 ' + all.filter((r) => r.isNew).length + '社') +
+    insKpi('上位5社の売上の割合', pctTxt(top5, total), active.slice(0, 5).map((r) => esc(r.c['取引先名'])).join('、')) + insKpi('フォローが必要な取引先', (cnt('follow') + cnt('risk')) + '社', '要フォロー ' + cnt('follow') + '・離脱の恐れ ' + cnt('risk'), cnt('risk') ? 'warn-red' : '') + '</section>';
+  const conc = '<section class="card pad"><div class="h2row"><h2>売上の集中度</h2><span class="note">取引先ごとの売上の割合</span></div><div class="ibars">' +
+    active.slice(0, 8).map((r) => '<a class="ibrow" href="#/customer/' + encodeURIComponent(r.cid) + '"><span class="ibl">' + esc(custLabel(r.c)) + '</span>' + insBar(total ? r.rev / total : 0) + '<span class="ibv">' + man(r.rev) + '　' + pctTxt(r.rev, total) + '</span></a>').join('') +
+    (active.length > 8 ? '<div class="ibrow"><span class="ibl muted">その他 ' + (active.length - 8) + '社</span>' + insBar(total ? active.slice(8).reduce((x, r) => x + r.rev, 0) / total : 0, 'gray') + '<span class="ibv">' + man(active.slice(8).reduce((x, r) => x + r.rev, 0)) + '</span></div>' : '') +
+    (active.length ? '' : '<div class="empty">この期間の売上はありません</div>') + '</div></section>';
+  const f = ui.insCustSt || 'all';
+  const list = all.filter((r) => f === 'all' || r.st === f).sort((a, b) => f === 'all' ? b.rev - a.rev || a.since - b.since : b.since - a.since);
+  const chips = insChips('insCustSt', [['all', 'すべて', all.length], ['risk', '離脱の恐れ', cnt('risk')], ['follow', '要フォロー', cnt('follow')], ['ok', '順調', cnt('ok')], ['once', '注文1回のみ', cnt('once')]], f);
+  const rows = list.map((r) => '<tr data-act="open" data-href="#/customer/' + encodeURIComponent(r.cid) + '"><td>' + esc(custLabel(r.c)) + '</td><td><span class="pill ' + INS_ST[r.st][1] + '">' + INS_ST[r.st][0] + '</span></td><td class="r">' + (r.rev ? man(r.rev) : '—') + '</td><td class="r">' + (r.rk ? pctTxt(r.rk - r.cost, r.rk) : '—') + '</td><td class="r">' + r.n + '</td><td class="r">' + md(r.last) + '（' + r.since + '日前）</td><td class="r">' + (r.gap ? '約' + r.gap + '日' : '—') + '</td></tr>').join('');
+  const table = '<section class="card"><div class="pad h2row"><h2>取引先ごとの状態</h2><span class="note">最後の注文からの日数を、いつもの注文間隔と比べています</span></div><div class="pad" style="padding-top:0">' + chips + '</div>' +
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>取引先</th><th>状態</th><th class="r">売上</th><th class="r">粗利率</th><th class="r">請求件数</th><th class="r">最後の注文</th><th class="r">いつもの間隔</th></tr></thead><tbody>' + (rows || '<tr><td colspan="7" class="muted">該当する取引先はありません</td></tr>') + '</tbody></table></div></section>' +
+    '<div class="note">状態の決め方：いつもの間隔（これまでの注文の間隔の中央値）の1.5倍以内なら順調、3倍以内なら要フォロー、それを超えると離脱の恐れです。注文が1回だけの取引先は間隔がわからないため「注文1回のみ」にしています。売上と粗利率は選んだ期間、最後の注文といつもの間隔は全期間の受注日で計算しています。粗利率は商品マスタの仕入単価で計算し、仕入単価がない商品は除いています。</div>';
+  return kpis + conc + table;
+}
+
+/* ---------- 商品 ---------- */
+function insProducts() {
+  const by = {};
+  insOrders().forEach((o) => insLines(o).forEach((l) => { const r = by[l.pid] || (by[l.pid] = { pid: l.pid, p: l.p, rev: 0, qty: 0, cost: 0, known: true }); r.rev += l.rev; r.qty += l.qty; if (l.cost == null) r.known = false; else r.cost += l.cost; }));
+  const list = Object.keys(by).map((k) => by[k]).sort((a, b) => b.rev - a.rev);
+  const total = list.reduce((x, r) => x + r.rev, 0); let cum = 0;
+  list.forEach((r) => { cum += r.rev; r.abc = !total || cum / total <= 0.8 || r === list[0] ? 'A' : cum / total <= 0.95 ? 'B' : 'C'; });
+  const known = list.filter((r) => r.known); const kRev = known.reduce((x, r) => x + r.rev, 0), kCost = known.reduce((x, r) => x + r.cost, 0);
+  const unknownRev = total - kRev;
+  const nA = list.filter((r) => r.abc === 'A').length;
+  const kpis = '<section class="kpis four">' + insKpi('売上（' + insPeriodLabel() + '、税抜）', man(total), list.length + '品目') + insKpi('粗利', man(kRev - kCost), '仕入単価がわかる商品の分') + insKpi('粗利率', pctTxt(kRev - kCost, kRev), '仕入単価がわかる商品の分') +
+    insKpi('売上の8割を占める商品', nA + '品目', '全' + list.length + '品目のうち（Aランク）') + '</section>';
+  const rows = list.map((r) => '<tr data-act="open" data-href="#/product-edit/' + encodeURIComponent(r.pid) + '"><td>' + esc(r.p['商品名'] || r.pid) + '</td><td><span class="pill abc' + r.abc + '">' + r.abc + '</span></td><td class="r">' + man(r.rev) + '</td><td class="r ibcell">' + insBar(total ? r.rev / total : 0) + pctTxt(r.rev, total) + '</td><td class="r">' + qtyFmt(Math.round(r.qty * 1000) / 1000) + esc(r.p['単位'] || '') + '</td><td class="r">' + (r.known ? man(r.rev - r.cost) : '—') + '</td><td class="r">' + (r.known && r.rev ? '<span class="' + ((r.rev - r.cost) / r.rev < 0.2 ? 'down' : '') + '">' + pctTxt(r.rev - r.cost, r.rev) + '</span>' : '<span class="muted">仕入単価なし</span>') + '</td></tr>').join('');
+  const table = '<section class="card"><div class="pad h2row"><h2>商品ごとの売上と粗利</h2><span class="note">売上の多い順。A＝売上の8割まで、B＝9割5分まで、C＝残り</span></div>' +
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>商品</th><th>ランク</th><th class="r">売上</th><th class="r">割合</th><th class="r">数量</th><th class="r">粗利</th><th class="r">粗利率</th></tr></thead><tbody>' + (rows || '<tr><td colspan="7" class="muted">この期間の売上はありません</td></tr>') + '</tbody></table></div></section>';
+  // 仕入価格の改定の影響（商品が対象のもの。適用から180日以内か、これから適用）
+  const y1 = addDays(todayStr(), -365); const sold = {};
+  D.orders.forEach((o) => { if (o.cancel || !o['請求日'] || o['請求日'] < y1) return; insLines(o).forEach((l) => { const x = sold[l.pid] || (sold[l.pid] = { qty: 0, rev: 0 }); x.qty += l.qty; x.rev += l.rev; }); });
+  const pcs = (D.priceChanges || []).filter((c) => c['種類'] !== '資材' && D.pMap[c['対象']] && (!c['適用開始日'] || dayDiff(c['適用開始日']) >= -180)).sort((a, b) => (a['適用開始日'] || '').localeCompare(b['適用開始日'] || ''));
+  const pcRows = pcs.map((c) => { const p = D.pMap[c['対象']]; const s1 = sold[c['対象']]; const avg = s1 && s1.qty ? s1.rev / s1.qty : 0; const o0 = num(c['改定前単価']), n0 = num(c['改定後単価']);
+    return '<tr data-act="open" data-href="#/price/' + encodeURIComponent(c['改定ID']) + '"><td>' + esc(p['商品名']) + '<div class="note">' + esc(supName(c['仕入先'])) + '</div></td><td class="r">' + ymd(c['適用開始日']) + '</td><td class="r">' + yen(o0) + ' → ' + yen(n0) + '</td><td class="r">' + (avg ? yen(Math.round(avg)) : '—') + '</td><td class="r">' + (avg ? pctTxt(avg - o0, avg) + ' → <span class="' + ((avg - n0) / avg < (avg - o0) / avg ? 'down' : '') + '">' + pctTxt(avg - n0, avg) + '</span>' : '—') + '</td><td class="r">' + (s1 && s1.qty ? qtyFmt(Math.round(s1.qty * 100) / 100) + esc(p['単位'] || '') + '<div class="note">年間 ' + (n0 >= o0 ? '+' : '−') + yen(Math.abs(Math.round(s1.qty * (n0 - o0)))) + '</div>' : '販売なし') + '</td></tr>'; }).join('');
+  const pc = '<section class="card"><div class="pad h2row"><h2>仕入価格の改定の影響</h2><span class="note">直近12か月の販売実績で計算</span></div>' +
+    (pcRows ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>商品</th><th class="r">適用開始日</th><th class="r">仕入単価</th><th class="r">平均販売単価</th><th class="r">粗利率（改定前→後）</th><th class="r">直近12か月の販売量</th></tr></thead><tbody>' + pcRows + '</tbody></table></div>' : '<div class="pad empty">対象になる価格改定はありません</div>') + '</section>';
+  return kpis + table + pc + '<div class="note">売上は選んだ期間に請求した受注の明細です（税抜、ユーロは受注の為替レートで円に換算）。粗利は商品マスタの今の仕入単価で計算しているため、過去に仕入単価が違った時期の売上も今の単価で計算されます。仕入単価がない売上 ' + man(unknownRev) + ' は粗利と粗利率から除いています。</div>';
+}
+
+/* ---------- 在庫 ---------- */
+function insStock() {
+  const since = addDays(todayStr(), -90); const out = {}, lastOut = {};
+  (D.movements || []).forEach((m) => { if (m['種別'] !== '出荷' && m['種別'] !== '出庫') return; const d = m['日付'] || ''; if (!lastOut[m['商品']] || d > lastOut[m['商品']]) lastOut[m['商品']] = d; if (d >= since) out[m['商品']] = (out[m['商品']] || 0) - num(m['数量']); });
+  const by = {};
+  D.stock.forEach((g) => { if (g.loc === DIRECT) return; const r = by[g.pid] || (by[g.pid] = { pid: g.pid, p: g.p, qty: 0, value: 0, locs: [], exp: [] }); r.qty += g.qty; r.value += g.value; if (g.qty) r.locs.push(g.loc + ' ' + qtyFmt(g.qty) + (g.p['単位'] || '')); g.expiring.forEach((l) => r.exp.push({ loc: g.loc, l, value: l.qty * l.unit })); });
+  const list = Object.keys(by).map((k) => by[k]).filter((r) => r.qty > 0.0001).map((r) => {
+    r.mon = (out[r.pid] || 0) / 3; r.months = r.mon > 0 ? r.qty / r.mon : null; r.last = lastOut[r.pid] || '';
+    r.st = r.mon <= 0 ? 'idle' : r.months > 12 ? 'over' : r.months < 1 ? 'low' : 'ok'; return r;
+  });
+  const ST = { idle: ['90日間出荷なし', 'red'], over: ['12か月分超', 'amber'], ok: ['適正', ''], low: ['1か月分未満', 'blue'] };
+  const sum = (a) => a.reduce((x, r) => x + r.value, 0);
+  const expAll = []; list.forEach((r) => r.exp.forEach((e) => expAll.push(Object.assign({ r }, e)))); expAll.sort((a, b) => (a.l.exp || '').localeCompare(b.l.exp || ''));
+  const kpis = '<section class="kpis four">' + insKpi('在庫金額', yen(Math.round(sum(list))), list.length + '品目（産地直送を除く）') + insKpi('90日間出荷のない在庫', yen(Math.round(sum(list.filter((r) => r.st === 'idle')))), list.filter((r) => r.st === 'idle').length + '品目', list.some((r) => r.st === 'idle') ? 'warn-red' : '') +
+    insKpi('12か月分を超える在庫', yen(Math.round(sum(list.filter((r) => r.st === 'over')))), list.filter((r) => r.st === 'over').length + '品目', list.some((r) => r.st === 'over') ? 'warn-amber' : '') +
+    insKpi('賞味期限90日以内', yen(Math.round(expAll.reduce((x, e) => x + e.value, 0))), expAll.length + 'ロット', expAll.length ? 'warn-amber' : '') + '</section>';
+  const f = ui.insStockSt || 'all';
+  const chips = insChips('insStockSt', [['all', 'すべて', list.length], ['idle', '90日間出荷なし', list.filter((r) => r.st === 'idle').length], ['over', '12か月分超', list.filter((r) => r.st === 'over').length], ['ok', '適正', list.filter((r) => r.st === 'ok').length], ['low', '1か月分未満', list.filter((r) => r.st === 'low').length]], f);
+  const rows = list.filter((r) => f === 'all' || r.st === f).sort((a, b) => b.value - a.value).map((r) => '<tr data-act="open" data-href="#/stock-item/' + encodeURIComponent(r.pid) + '"><td>' + esc(r.p['商品名']) + '<div class="note">' + esc(r.locs.join('・')) + '</div></td><td><span class="pill ' + ST[r.st][1] + '">' + ST[r.st][0] + '</span></td><td class="r">' + yen(Math.round(r.value)) + '</td><td class="r">' + (r.mon > 0 ? qtyFmt(Math.round(r.mon * 100) / 100) + esc(r.p['単位'] || '') : '—') + '</td><td class="r">' + (r.months != null ? (r.months >= 100 ? '100か月以上' : (Math.round(r.months * 10) / 10) + 'か月分') : '—') + (r.st === 'low' ? '<div class="note">あと約' + Math.max(1, Math.round(r.months * 4.3)) + '週間</div>' : '') + '</td><td class="r">' + (r.last ? md(r.last) + '（' + (-dayDiff(r.last)) + '日前）' : 'なし') + '</td></tr>').join('');
+  const table = '<section class="card"><div class="pad h2row"><h2>商品ごとの在庫の回り方</h2><span class="note">在庫金額の多い順</span></div><div class="pad" style="padding-top:0">' + chips + '</div>' +
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>商品</th><th>状態</th><th class="r">在庫金額</th><th class="r">月平均の出荷</th><th class="r">在庫は何か月分</th><th class="r">最後の出荷</th></tr></thead><tbody>' + (rows || '<tr><td colspan="6" class="muted">該当する商品はありません</td></tr>') + '</tbody></table></div></section>';
+  const expRows = expAll.map((e) => { const dd = dayDiff(e.l.exp); return '<tr data-act="open" data-href="#/stock-item/' + encodeURIComponent(e.r.pid) + '"><td>' + esc(e.r.p['商品名']) + '</td><td>' + esc(e.loc) + (e.l.lot ? '・' + esc(e.l.lot) : '') + '</td><td class="r">' + ymd(e.l.exp) + ' <span class="pill ' + (dd <= 30 ? 'red' : 'amber') + '">' + (dd < 0 ? '期限切れ' : 'あと' + dd + '日') + '</span></td><td class="r">' + qtyFmt(e.l.qty) + esc(e.r.p['単位'] || '') + '</td><td class="r">' + yen(Math.round(e.value)) + '</td></tr>'; }).join('');
+  const exp = '<section class="card"><div class="pad h2row"><h2>賞味期限が近いロット</h2><span class="note">90日以内</span></div>' + (expRows ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>商品</th><th>拠点・ロット</th><th class="r">賞味期限</th><th class="r">数量</th><th class="r">金額</th></tr></thead><tbody>' + expRows + '</tbody></table></div>' : '<div class="pad empty">賞味期限が90日以内のロットはありません</div>') + '</section>';
+  return kpis + table + exp + '<div class="note">月平均の出荷は、直近90日の出荷と出庫の合計を3で割った量です。在庫は何か月分かは、今の在庫をその量で割っています。在庫金額はロットの仕入単価（なければ商品マスタの仕入単価）で計算しています。</div>';
+}
+
+/* ---------- お金 ---------- */
+function insCash() {
+  const cur = todayStr().slice(0, 7); const ms = [0, 1, 2, 3].map((i) => shiftMonth(cur, i));
+  // 請求前の受注は、出荷日（なければ出荷予定日、過ぎていれば今日）に請求したとして支払期日を見込む
+  const proj = {};
+  D.orders.forEach((o) => { if (o.cancel || o['請求日'] || !insRegionOk(o)) return; let d = o['出荷日'] || o['出荷予定日'] || todayStr(); if (d < todayStr()) d = todayStr(); let k = String(dueFrom(d, o.c) || '').slice(0, 7); if (!k) return; if (k < cur) k = cur; proj[k] = (proj[k] || 0) + o.yenGross; });
+  const rowsD = ms.map((k) => { const c = cashOf(k); const p = proj[k] || 0; return { k, inB: c.inSum, inP: p, out: c.outSum, net: c.inSum + p - c.outSum }; });
+  const maxV = Math.max(1, ...rowsD.map((r) => Math.max(r.inB + r.inP, r.out)));
+  const H = 160, hp = (v) => Math.round(v / maxV * H);
+  const chart = '<section class="card pad"><div class="h2row"><h2>今後4か月のお金の出入り（見込み）</h2><span class="note">円・税込</span></div>' +
+    '<div class="legend"><span><span class="sw jp"></span>入金（請求済み）</span><span><span class="sw pendsw"></span>入金（請求前の受注）</span><span><span class="sw outsw"></span>出金</span></div>' +
+    '<div class="cfchart" style="height:' + (H + 20) + 'px">' + rowsD.map((r) => '<a class="cfcol" href="#/cash?m=' + r.k + '"><span class="cfbars" style="height:' + H + 'px"><span class="cfin">' + (r.inP ? '<i class="pend" style="height:' + Math.max(3, hp(r.inP)) + 'px"></i>' : '') + '<i class="in" style="height:' + hp(r.inB) + 'px"></i></span><span class="cfout"><i class="out" style="height:' + hp(r.out) + 'px"></i></span></span><span class="cfl">' + (+r.k.slice(5)) + '月</span></a>').join('') + '</div>' +
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>月</th><th class="r">入金（請求済み）</th><th class="r">入金（請求前の受注）</th><th class="r">出金</th><th class="r">差し引き</th></tr></thead><tbody>' +
+    rowsD.map((r) => '<tr data-act="open" data-href="#/cash?m=' + r.k + '"><td>' + r.k.slice(0, 4) + '年' + (+r.k.slice(5)) + '月</td><td class="r">' + yen(Math.round(r.inB)) + '</td><td class="r">' + yen(Math.round(r.inP)) + '</td><td class="r">' + yen(Math.round(r.out)) + '</td><td class="r"><b class="' + (r.net < 0 ? 'down' : '') + '">' + (r.net < 0 ? '−' : '') + yen(Math.abs(Math.round(r.net))) + '</b></td></tr>').join('') + '</tbody></table></div>' +
+    '<div class="note">請求済みの入金は支払期日の月、請求前の受注は出荷日（なければ出荷予定日）に請求したとして取引先の支払条件で期日を見込んでいます。今月には、期日を過ぎてまだ入金や支払がないものも含めています。出金はポータルに入っている仕入と経費だけです（家賃や給与などの固定費は入っていません）。</div></section>';
+  // 回収の速さ
+  const s = insStart(), t = todayStr();
+  const paid = D.orders.filter((o) => !o.cancel && o['入金日'] && o['請求日'] && o['入金日'] >= s && o['入金日'] <= t && insRegionOk(o));
+  const dd = (a, b) => Math.round((new Date(b) - new Date(a)) / 864e5);
+  const avgDays = paid.length ? Math.round(paid.reduce((x, o) => x + dd(o['請求日'], o['入金日']), 0) / paid.length) : null;
+  const late = paid.filter((o) => o['支払期日'] && o['入金日'] > o['支払期日']);
+  const overdue = D.orders.filter((o) => o.status === 'unpaid' && o['支払期日'] && dayDiff(o['支払期日']) < 0 && insRegionOk(o));
+  const byC = {}; paid.concat(overdue).forEach((o) => { const r = byC[o['取引先']] || (byC[o['取引先']] = { c: o.c, cid: o['取引先'], n: 0, late: 0, days: 0, over: 0, overAmt: 0 }); if (o['入金日']) { r.n++; const l = o['支払期日'] ? dd(o['支払期日'], o['入金日']) : 0; if (l > 0) { r.late++; r.days += l; } } else { r.over++; r.overAmt += o.yenGross; } });
+  const slow = Object.keys(byC).map((k) => byC[k]).filter((r) => r.late || r.over).sort((a, b) => b.overAmt - a.overAmt || b.days - a.days).slice(0, 10);
+  const kpis = '<section class="kpis four">' + insKpi('請求から入金までの平均', avgDays != null ? avgDays + '日' : '—', insPeriodLabel() + 'に入金した ' + paid.length + '件') + insKpi('期日より遅れた入金', late.length + '件', paid.length ? '入金した受注の ' + pctTxt(late.length, paid.length) : '') +
+    insKpi('期日を過ぎた未入金', yen(Math.round(overdue.reduce((x, o) => x + o.yenGross, 0))), overdue.length + '件', overdue.length ? 'warn-red' : '') + insKpi('今月の差し引き（見込み）', (rowsD[0].net < 0 ? '−' : '') + yen(Math.abs(Math.round(rowsD[0].net))), '請求前の受注を含む', rowsD[0].net < 0 ? 'warn-red' : '') + '</section>';
+  const slowT = '<section class="card"><div class="pad h2row"><h2>入金が遅れがちな取引先</h2><span class="note">期日を過ぎた未入金と、期日より遅れた入金</span></div>' + (slow.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>取引先</th><th class="r">期日を過ぎた未入金</th><th class="r">遅れた入金</th><th class="r">平均の遅れ</th></tr></thead><tbody>' +
+    slow.map((r) => '<tr data-act="open" data-href="#/customer/' + encodeURIComponent(r.cid) + '"><td>' + esc(custLabel(r.c)) + '</td><td class="r">' + (r.over ? yen(Math.round(r.overAmt)) + '（' + r.over + '件）' : '—') + '</td><td class="r">' + (r.late ? r.late + '件 / ' + r.n + '件' : '—') + '</td><td class="r">' + (r.late ? Math.round(r.days / r.late) + '日' : '—') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="pad empty">遅れている取引先はありません</div>') + '</section>';
+  // 売上の構成（月ごと）
+  const months = []; for (let k = s.slice(0, 7); k <= cur; k = shiftMonth(k, 1)) months.push(k);
+  const comp = {}; insOrders().forEach((o) => { const k = o['請求日'].slice(0, 7); const r = comp[k] || (comp[k] = { jp: 0, os: 0, wh: 0, rt: 0 }); const ov = isOverseas(o); insLines(o).forEach((l) => { if (ov) r.os += l.rev; else r.jp += l.rev; if (saleCat(l.p) === '小売') r.rt += l.rev; else r.wh += l.rev; }); });
+  const compRows = months.map((k) => { const r = comp[k] || { jp: 0, os: 0, wh: 0, rt: 0 }; const tt = r.jp + r.os; return '<tr><td>' + (+k.slice(5)) + '月</td><td class="r">' + man(tt) + '</td><td class="split2">' + (tt ? '<span class="sbar"><i class="jp" style="flex:' + r.jp + '"></i><i class="os" style="flex:' + r.os + '"></i></span><span class="note">国内 ' + pctTxt(r.jp, tt) + '・海外 ' + pctTxt(r.os, tt) + '</span>' : '<span class="muted">—</span>') + '</td><td class="split2">' + (tt ? '<span class="sbar"><i class="wh" style="flex:' + r.wh + '"></i><i class="rt" style="flex:' + r.rt + '"></i></span><span class="note">卸売 ' + pctTxt(r.wh, tt) + '・小売 ' + pctTxt(r.rt, tt) + '</span>' : '<span class="muted">—</span>') + '</td></tr>'; }).join('');
+  const compT = '<section class="card"><div class="pad h2row"><h2>売上の構成（月ごと）</h2><span class="note">税抜・請求日の月</span></div><div class="tbl-wrap"><table class="tbl comp"><thead><tr><th>月</th><th class="r">売上</th><th>国内と海外</th><th>卸売と小売</th></tr></thead><tbody>' + compRows + '</tbody></table></div></section>';
+  return kpis + chart + slowT + compT;
+}
+
 function viewDashPC() {
   const t = todayStr(); const cur = t.slice(0, 7); const sp = salesSplit(); const tot = (k) => (sp[k] ? sp[k].jp + sp[k].os : 0);
   const fy0 = fyStart(); const months = []; for (let i = 0; i < 12; i++) months.push(shiftMonth(fy0, i));
@@ -610,7 +761,7 @@ function viewDash() {
     '<section class="kpis"><div class="kpi"><span>' + mlabel(cur) + 'の売上</span><b>' + man(vals[5]) + '</b></div><div class="kpi"><span>' + mlabel(ms[4]) + 'の売上</span><b>' + man(vals[4]) + '</b></div><div class="kpi" title="' + esc(fyLabel()) + '"><span>今年度の累計</span><b>' + man(fyTotal) + '</b></div></section>' +
     '<div class="dcols"><div class="dcol">' +
     '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="h2row"><h2>月別の売上</h2><span class="note">万円・税抜・請求ベース</span></div>' +
-    '<div class="legend"><span><span class="sw"></span>売上</span><span><span class="sw pendsw"></span>請求予定</span><span class="ro">' + mlabel(ms[sel]) + '：' + man(vals[sel]) + (pv[sel] ? '＋予定 ' + man(pv[sel]) : '') + '</span></div>' + chart + '<div class="note">点線は、まだ請求していない受注の金額です（今月の分）。</div></section>' +
+    '<div class="legend"><span><span class="sw"></span>売上</span><span><span class="sw pendsw"></span>請求予定</span><span class="ro">' + mlabel(ms[sel]) + '：' + man(vals[sel]) + (pv[sel] ? '＋予定 ' + man(pv[sel]) : '') + '</span></div>' + chart + '<div class="note">点線は、まだ請求していない受注の金額です（今月の分）。</div><a class="btn ghost" href="#/insight" style="min-height:40px">インサイト（取引先・商品・在庫・お金の分析）を見る ›</a></section>' +
     cashCard(cur) +
     stockWarnCard() + '</div><div class="dcol">' +
     '<section style="display:flex;flex-direction:column;gap:8px"><div class="h2row"><p class="sec-title">ネクストアクション</p><span class="note">' + acts.length + '件・期日が近い順</span></div>' +
@@ -2441,6 +2592,8 @@ document.addEventListener('click', async (ev) => {
     case 'logout': logout(); break;
     case 'selmonth': ui.sel = +el.dataset.i; render(); break;
     case 'fymonth': ui.fySel = el.dataset.k; render(); break;
+    case 'instab': ui.insTab = el.dataset.v; render(); break;
+    case 'inschip': ui[el.dataset.k] = el.dataset.v; render(); break;
     case 'toggleacts': ui.showAllActions = !ui.showAllActions; render(); break;
     case 'goorders': ui.orderChip = el.dataset.chip; ui.orderQ = ''; ui.boTab = 'o'; go('#/orders'); break;
     case 'gopo': ui.poChip = el.dataset.chip; ui.poQ = ''; ui.boTab = 'p'; go('#/orders'); break;
