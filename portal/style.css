@@ -393,3 +393,12 @@ details.lowbox>.note{margin:4px 0 8px}
 .buy-row .b2_sub{grid-column:1/-1}
 .buy-row .tk-in select{width:auto;min-width:56px;padding:0 6px}
 .po-line .pl_packw.hidden{display:none!important}
+/* 品目ごとの出荷元と追跡番号 */
+.line-item .l_shipw{display:none;grid-column:1/-1;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.split .line-item .l_shipw{display:grid}
+#of_lines .l_shipw{grid-template-columns:minmax(0,1fr)}
+#of_lines .l_trackw{display:none}
+.line-item .l_shipw label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px}
+.shiplines{display:flex;flex-direction:column;gap:10px}
+.shipline{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--line)}
+.shipline b{font-size:13px}

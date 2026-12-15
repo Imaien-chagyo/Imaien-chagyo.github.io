@@ -420,12 +420,22 @@ function pctLabel(cur, prev, label) { if (!prev) return '前年のデータは�
 const DIRECT = '産地直送';
 function shipFromOpts(sel) { return CONFIG.LOCATIONS.concat([DIRECT]).map((l) => '<option value="' + esc(l) + '"' + (l === sel ? ' selected' : '') + '>' + esc(l === DIRECT ? '産地直送（在庫から減らさない）' : l) + '</option>').join(''); }
 function recvToOpts(sel) { return CONFIG.LOCATIONS.concat([DIRECT]).map((l) => '<option value="' + esc(l) + '"' + (l === sel ? ' selected' : '') + '>' + esc(l === DIRECT ? '産地直送（在庫に入れない）' : l) + '</option>').join(''); }
-function shortageOf(o) {
-  if (o['出荷元'] === DIRECT) return [];
-  const loc = o['出荷元']; const need = {};
-  o.lines.forEach((l) => { if (isStockItem(D.pMap[l['商品']])) need[l['商品']] = (need[l['商品']] || 0) + num(l['数量']); });
-  return Object.keys(need).filter((pid) => { const g = D.sMap[pid + '|' + loc]; return (g ? g.qty : 0) < need[pid]; });
+/** 品目の出荷元：品目に出荷元があればそれ、なければ受注の出荷元。over（{明細ID: 出荷元}）で画面の入力を優先する */
+function lineFrom(o, l, def, over) { const v = over && over[l['明細ID']] != null ? over[l['明細ID']] : l['出荷元']; return v || def || o['出荷元']; }
+/** 在庫から減らす量（商品×出荷元）。産地直送の品目は入れない */
+function shipNeed(o, def, over) {
+  const need = {};
+  o.lines.forEach((l) => { const loc = lineFrom(o, l, def, over); if (loc === DIRECT || !isStockItem(D.pMap[l['商品']])) return; const k = l['商品'] + '|' + loc; need[k] = (need[k] || 0) + num(l['数量']); });
+  return need;
 }
+function shortageOf(o, def, over) {
+  const need = shipNeed(o, def, over);
+  return Object.keys(need).filter((k) => { const g = D.sMap[k]; return (g ? g.qty : 0) < need[k]; }).map((k) => k.split('|')[0]);
+}
+/** 受注の出荷元の表示：品目ごとに違えば「学大＋産地直送」のようにまとめる */
+function fromLabel(o) { const ls = [...new Set(o.lines.map((l) => lineFrom(o, l)))]; return ls.length ? ls.join('＋') : (o['出荷元'] || ''); }
+function hasLineShip(o) { return o.lines.some((l) => (l['出荷元'] && l['出荷元'] !== o['出荷元']) || l['追跡番号']); }
+function trackingsOf(o) { const t = []; if (o['追跡番号']) t.push(o['追跡番号']); o.lines.forEach((l) => { if (l['追跡番号'] && t.indexOf(l['追跡番号']) < 0) t.push(l['追跡番号']); }); return t; }
 /* ---------- その月に入ってくるお金と出ていくお金 ---------- */
 function eomOf(k) { const a = k.split('-'); return isoDate(new Date(+a[0], +a[1], 0)); }
 /** k（YYYY-MM）の入金と出金。済は実際の日付、予定は期日で数える。金額は円・税込 */
@@ -536,7 +546,7 @@ function viewDashPC() {
     const os = ship.filter(g[1]).sort((a, b) => (a['出荷予定日'] || '').localeCompare(b['出荷予定日'] || ''));
     if (!os.length) return '';
     return '<p class="note ship-g">' + g[0] + '　' + os.length + '件</p>' + os.map((o) => { const sh = shortageOf(o);
-      return '<a class="row ship-r" href="#/order/' + encodeURIComponent(o['受注ID']) + '"><span class="t">' + (o['出荷予定日'] ? md(o['出荷予定日']) + '（' + WEEK[new Date(o['出荷予定日'].replace(/-/g, '/')).getDay()] + '）' : '—') + '</span><span class="c">' + esc(custLabel(o.c)) + '・' + esc(o.summary) + '</span><span class="pill">' + esc(o['出荷元'] || '') + '</span>' + (sh.length ? '<span class="pill amber" title="出荷元の在庫が足りません">在庫不足</span>' : '') + '</a>'; }).join('');
+      return '<a class="row ship-r" href="#/order/' + encodeURIComponent(o['受注ID']) + '"><span class="t">' + (o['出荷予定日'] ? md(o['出荷予定日']) + '（' + WEEK[new Date(o['出荷予定日'].replace(/-/g, '/')).getDay()] + '）' : '—') + '</span><span class="c">' + esc(custLabel(o.c)) + '・' + esc(o.summary) + '</span><span class="pill">' + esc(fromLabel(o)) + '</span>' + (sh.length ? '<span class="pill amber" title="出荷元の在庫が足りません">在庫不足</span>' : '') + '</a>'; }).join('');
   }).join('');
   const later = ship.filter((o) => o['出荷予定日'] > nextSunday).length;
   const shipCard = '<section style="display:flex;flex-direction:column;gap:8px"><div class="h2row"><p class="sec-title">出荷の予定</p><span class="note">出荷待ち ' + ship.length + '件' + (later ? '（再来週以降 ' + later + '件）' : '') + '</span></div><div class="card list">' + (shipRows || '<div class="empty">今週と来週に出荷する受注はありません</div>') + '</div></section>';
@@ -640,7 +650,7 @@ function filteredOrders() {
   const chip = ORDER_CHIPS.find((c) => c[0] === ui.orderChip) || ORDER_CHIPS[0];
   const q = ui.orderQ.trim().toLowerCase();
   let list = D.orders.filter(chip[2]);
-  if (q) list = list.filter((o) => (custLabel(o.c) + ' ' + (o.c.bill ? o.c.bill['取引先名'] : '') + ' ' + o.no + ' ' + o.summary + ' ' + (o.inv ? o.inv['請求番号'] : '')).toLowerCase().indexOf(q) >= 0);
+  if (q) list = list.filter((o) => (custLabel(o.c) + ' ' + (o.c.bill ? o.c.bill['取引先名'] : '') + ' ' + o.no + ' ' + o.summary + ' ' + (o.inv ? o.inv['請求番号'] : '') + ' ' + trackingsOf(o).join(' ')).toLowerCase().indexOf(q) >= 0);
   const by = ui.orderSort || 'auto';
   const byNo = (a, b) => (b['受注日'] || '').localeCompare(a['受注日'] || '') || b.no.localeCompare(a.no);
   if (by === 'new') list.sort(byNo);
@@ -703,7 +713,7 @@ function viewOrders() {
   const views = [['list', '一覧'], ['cust', '取引先ごと'], ['bill', '帳合先ごと']];
   const seg = '<div class="seg light">' + views.map((v) => '<button class="' + (ui.orderView === v[0] ? 'on' : '') + '" data-act="oview" data-v="' + v[0] + '">' + v[1] + '</button>').join('') + '</div>';
   return top('受発注ボード', { extra: boSeg() }) + '<main class="view wide" style="gap:12px">' +
-    '<div class="chips">' + chips + '</div><div class="toolbar"><input class="search" type="search" placeholder="取引先・受注番号・商品・請求番号で検索" value="' + esc(ui.orderQ) + '" data-input="orderQ">' + orderSortSel() + seg + '</div>' +
+    '<div class="chips">' + chips + '</div><div class="toolbar"><input class="search" type="search" placeholder="取引先・受注番号・商品・請求番号・追跡番号で検索" value="' + esc(ui.orderQ) + '" data-input="orderQ">' + orderSortSel() + seg + '</div>' +
     '<div id="olist" style="display:flex;flex-direction:column;gap:12px">' + orderListHtml() + '</div>' +
     '<button class="btn primary narrow-btn" data-act="open" data-href="#/new-order">＋ 受注を登録</button></main>';
 }
@@ -714,7 +724,10 @@ function viewOrder(id) {
   const t = todayStr();
   let actionHtml = '';
   if (!o.cancel) {
-    if (o.status === 'unshipped') actionHtml = '<div class="inline-form form"><b style="font-size:14px">出荷を記録</b><div class="two"><label>出荷日<input type="date" id="f_date" value="' + t + '"></label><label>追跡番号（任意）<input id="f_track" value="' + esc(o['追跡番号']) + '"></label></div><label>出荷元<select id="f_from" data-id="' + esc(id) + '">' + shipFromOpts(o['出荷元']) + '</select></label><div id="f_shipnote">' + shipStockNote(o) + '</div><button class="btn primary" data-act="ship" data-id="' + esc(id) + '">出荷を記録する</button></div>';
+    if (o.status === 'unshipped') { const split = hasLineShip(o);
+      actionHtml = '<div class="inline-form form" id="shipform" data-id="' + esc(id) + '"><b style="font-size:14px">出荷を記録</b><div class="two"><label>出荷日<input type="date" id="f_date" value="' + t + '"></label><label>追跡番号（任意）<input id="f_track" value="' + esc(o['追跡番号']) + '"></label></div><label>出荷元<select id="f_from" data-id="' + esc(id) + '">' + shipFromOpts(o['出荷元']) + '</select></label>' +
+        (o.lines.length > 1 || split ? '<label class="check"><input type="checkbox" id="f_split"' + (split ? ' checked' : '') + '>品目ごとに出荷元・追跡番号を分ける（一部の品目だけ産地直送など）</label><div id="f_lines" class="shiplines' + (split ? '' : ' hidden') + '">' + shipLinesHtml(o) + '</div>' : '') +
+        '<div id="f_shipnote">' + shipStockNote(o) + '</div><button class="btn primary" data-act="ship" data-id="' + esc(id) + '">出荷を記録する</button></div>'; }
     if (o.status === 'uninvoiced') {
       actionHtml = '<div class="inline-form form"><b style="font-size:14px">請求を記録</b><label>請求日<input type="date" id="f_date" value="' + t + '"></label>' +
         '<div class="note">請求書PDFを' + esc(o.billTo['取引先名']) + ' 宛て（' + (overseas ? '英語' : '日本語') + '）で作り、Googleドライブに保存します。支払条件は' + esc(payLabel(o.c)) + (o.c.bill ? '（帳合先の条件）' : '') + 'で、今日付けで請求すると支払期日は' + ymd(dueFrom(t, o.c)) + 'になります。' + (cur === 'EUR' ? '為替レートは請求日時点のEUR/JPYを自動で記録します。' : '') + '</div>' +
@@ -723,10 +736,12 @@ function viewOrder(id) {
     if (o.status === 'unpaid') actionHtml = '<div class="inline-form form"><b style="font-size:14px">入金を記録</b><div class="two"><label>入金日<input type="date" id="f_date" value="' + t + '"></label><label>入金額（' + cur + '）<input type="number" step="any" inputmode="decimal" id="f_amount" value="' + (Math.round(o.gross * 100) / 100) + '"></label></div><button class="btn primary" data-act="pay" data-id="' + esc(id) + '">入金を記録する</button></div>';
   }
   const undoStep = { uninvoiced: 'ship', unpaid: 'invoice', done: 'payment' }[o.status];
-  const kv = [['取引先', '<a href="#/customer/' + encodeURIComponent(o['取引先']) + '">' + esc(custLabel(o.c)) + '</a>']].concat(o.c.bill ? [['帳合先（請求書の宛先）', '<a href="#/customer/' + encodeURIComponent(o.c['帳合先']) + '">' + esc(o.c.bill['取引先名']) + '</a>']] : []).concat([ ['受注日', ymd(o['受注日'])], ['出荷元', esc(o['出荷元'])], ['出荷予定日', ymd(o['出荷予定日'])], ['出荷日', ymd(o['出荷日'])], ['追跡番号', esc(o['追跡番号'] || '—')], ['請求日', ymd(o['請求日'])]]);
+  const kv = [['取引先', '<a href="#/customer/' + encodeURIComponent(o['取引先']) + '">' + esc(custLabel(o.c)) + '</a>']].concat(o.c.bill ? [['帳合先（請求書の宛先）', '<a href="#/customer/' + encodeURIComponent(o.c['帳合先']) + '">' + esc(o.c.bill['取引先名']) + '</a>']] : []).concat([ ['受注日', ymd(o['受注日'])], ['出荷元', esc(fromLabel(o)) + (hasLineShip(o) ? '<span class="note" style="display:block">品目ごとの出荷元は明細に表示</span>' : '')], ['出荷予定日', ymd(o['出荷予定日'])], ['出荷日', ymd(o['出荷日'])], ['追跡番号', trackingsOf(o).length ? trackingsOf(o).map(esc).join('<br>') : '—'], ['請求日', ymd(o['請求日'])]]);
   if (cur === 'EUR') kv.push(['為替レート', o['為替レート'] ? esc(o['為替レート']) + ' 円/ユーロ' : '—']);
   kv.push(['支払期日', ymd(o['支払期日'])], ['入金日', ymd(o['入金日'])], ['入金額', o['入金額'] !== '' && o['入金額'] != null ? money(o['入金額'], cur) : '—'], ['登録者', esc(o['登録者'] || '—')]);
-  const lines = o.lines.map((l) => { const p = D.pMap[l['商品']] || {}; return '<tr><td>' + esc(p['商品名'] || l['商品']) + '</td><td class="r">' + qtyFmt(l['数量']) + esc(p['単位'] || '') + ' × ' + money(l['単価'], cur) + '</td><td class="r">' + money(num(l['数量']) * num(l['単価']), cur) + '</td></tr>'; }).join('');
+  const split = hasLineShip(o);
+  const lines = o.lines.map((l) => { const p = D.pMap[l['商品']] || {}; const tr = l['追跡番号'] || (o['出荷日'] ? o['追跡番号'] : '');
+    return '<tr><td>' + esc(p['商品名'] || l['商品']) + (split ? '<div class="note">' + esc(lineFrom(o, l)) + (tr ? '・追跡 ' + esc(tr) : '') + '</div>' : '') + '</td><td class="r">' + qtyFmt(l['数量']) + esc(p['単位'] || '') + ' × ' + money(l['単価'], cur) + '</td><td class="r">' + money(num(l['数量']) * num(l['単価']), cur) + '</td></tr>'; }).join('');
   ui.editOrderId = ui.edit ? id : null;
   const editForm = ui.edit ? orderLinesEditor(o) + '<section class="card pad form"><b style="font-size:14px">日付・出荷元・メモ</b><div class="two"><label>出荷予定日<input type="date" id="e_plan" value="' + esc(o['出荷予定日']) + '"></label><label>出荷元<select id="e_from">' + shipFromOpts(o['出荷元']) + '</select></label></div>' +
     '<div class="two"><label>追跡番号<input id="e_track" value="' + esc(o['追跡番号']) + '"></label><label>支払期日<input type="date" id="e_due" value="' + esc(o['支払期日']) + '"></label></div><label>メモ<textarea id="e_memo">' + esc(o['メモ']) + '</textarea></label>' +
@@ -783,15 +798,24 @@ async function draftInvoiceMail(id) {
     alert('Gmailの下書きを作りました。' + (r.to ? '宛先：' + r.to : '取引先のメールアドレスが未登録のため、宛先は空です。') + '\nポータルの管理アカウントのGmailで、内容を確認してから送信してください。');
   } catch (e) { busy(false); if (e.message !== 'auth') alert(e.message); }
 }
-function shipStockNote(o) {
-  const loc = o['出荷元'];
-  if (loc === DIRECT) return '<div class="note">産地直送の受注です。出荷を記録しても、在庫は減りません。</div>';
-  const need = {}; o.lines.forEach((l) => { if (isStockItem(D.pMap[l['商品']])) need[l['商品']] = (need[l['商品']] || 0) + num(l['数量']); });
-  const ids = Object.keys(need); if (!ids.length) return '';
-  const short = ids.filter((pid) => { const g = D.sMap[pid + '|' + loc]; return (g ? g.qty : 0) < need[pid]; });
-  return '<div class="note">出荷すると、' + esc(loc) + ' の在庫から自動で差し引きます。</div>' +
-    (short.length ? '<div class="warnbox">' + short.map((pid) => { const g = D.sMap[pid + '|' + loc]; return esc((D.pMap[pid] || {})['商品名']) + '：' + esc(loc) + 'の在庫 ' + qtyFmt(g ? g.qty : 0) + unitOf(pid) + '（必要 ' + qtyFmt(need[pid]) + unitOf(pid) + '）'; }).join('<br>') + '<br>在庫が足りません。このまま出荷を記録すると、足りない分は「ロットなし」の在庫がマイナスになります。産地から直接送った場合は、下の「内容を編集」で出荷元を「産地直送」に変えてから記録してください。</div>' : '');
+function shipStockNote(o, def, over) {
+  const need = shipNeed(o, def, over); const ks = Object.keys(need);
+  const direct = o.lines.filter((l) => lineFrom(o, l, def, over) === DIRECT && isStockItem(D.pMap[l['商品']]));
+  if (!ks.length) return direct.length ? '<div class="note">' + (direct.length === o.lines.length ? 'すべての品目が産地直送です。' : '産地直送の品目は') + '出荷を記録しても在庫は減りません。</div>' : '';
+  const locs = [...new Set(ks.map((k) => k.split('|')[1]))];
+  const short = ks.filter((k) => { const g = D.sMap[k]; return (g ? g.qty : 0) < need[k]; });
+  return '<div class="note">出荷すると、' + esc(locs.join('、')) + ' の在庫から自動で差し引きます。' + (direct.length ? '産地直送の品目（' + direct.map((l) => esc((D.pMap[l['商品']] || {})['商品名'])).join('、') + '）は減りません。' : '') + '</div>' +
+    (short.length ? '<div class="warnbox">' + short.map((k) => { const [pid, loc] = k.split('|'); const g = D.sMap[k]; return esc((D.pMap[pid] || {})['商品名']) + '：' + esc(loc) + 'の在庫 ' + qtyFmt(g ? g.qty : 0) + unitOf(pid) + '（必要 ' + qtyFmt(need[k]) + unitOf(pid) + '）'; }).join('<br>') + '<br>在庫が足りません。このまま出荷を記録すると、足りない分は「ロットなし」の在庫がマイナスになります。産地から直接送った品目は、出荷元を「産地直送」にしてから記録してください。</div>' : '');
 }
+/** 品目ごとの出荷元の選択肢（空欄＝受注の出荷元と同じ） */
+function lineFromOpts(sel) { return '<option value="">受注と同じ</option>' + CONFIG.LOCATIONS.concat([DIRECT]).map((l) => '<option value="' + esc(l) + '"' + (l === sel ? ' selected' : '') + '>' + esc(l) + '</option>').join(''); }
+/** 出荷の記録：品目ごとの出荷元と追跡番号 */
+function shipLinesHtml(o) {
+  return o.lines.map((l) => { const p = D.pMap[l['商品']] || {};
+    return '<div class="shipline" data-lid="' + esc(l['明細ID']) + '"><b>' + esc(p['商品名'] || l['商品']) + ' <span class="note">' + qtyFmt(l['数量']) + esc(p['単位'] || '') + '</span></b>' +
+      '<div class="two"><label>出荷元<select class="sl_from">' + lineFromOpts(l['出荷元'] && l['出荷元'] !== o['出荷元'] ? l['出荷元'] : '') + '</select></label><label>追跡番号<input class="sl_track" value="' + esc(l['追跡番号']) + '" placeholder="空欄なら共通の番号"></label></div></div>'; }).join('');
+}
+function shipOver() { const over = {}; document.querySelectorAll('#f_lines .shipline').forEach((el) => { over[el.dataset.lid] = el.querySelector('.sl_from').value; }); return document.getElementById('f_split') && document.getElementById('f_split').checked ? over : null; }
 
 /* ---------- 受注の明細の編集 ---------- */
 function lineHtmlV(i, l) {
@@ -799,15 +823,17 @@ function lineHtmlV(i, l) {
   const pid = l['商品'];
   if (h.indexOf('value="' + esc(pid) + '">') >= 0) h = h.replace('value="' + esc(pid) + '">', 'value="' + esc(pid) + '" selected>');
   else h = h.replace('<option value="">選択</option>', '<option value="">選択</option><option value="' + esc(pid) + '" selected>' + esc((D.pMap[pid] || {})['商品名'] || pid) + '</option>');
+  h = h.replace('<select class="l_from">' + lineFromOpts('') + '</select>', '<select class="l_from">' + lineFromOpts(l['出荷元'] || '') + '</select>').replace('class="l_track"', 'class="l_track" value="' + esc(l['追跡番号'] || '') + '"');
   return h.replace('class="l_q"', 'class="l_q" value="' + esc(l['数量']) + '"').replace('class="l_u"', 'class="l_u" value="' + esc(l['単価']) + '"');
 }
 function orderLinesEditor(o) {
   const warn = [];
-  if (o['出荷日']) warn.push('出荷済みです。明細を変えて保存すると、' + esc(o['出荷元']) + ' の在庫の差し引きも新しい明細でやり直します。');
+  if (o['出荷日']) warn.push('出荷済みです。明細や出荷元を変えて保存すると、在庫の差し引きも新しい内容でやり直します。');
   if (o['請求日']) warn.push('請求書は自動では変わりません。保存したあとに、請求書を新しい明細で作り直すか聞きます。');
   if (o['入金日']) warn.push('入金済みの受注です。入金額は変わりません。');
   return '<section class="card pad form" id="oe_form"><b style="font-size:14px">明細（単価は税抜）</b>' + (warn.length ? '<div class="warnbox">' + warn.join('<br>') + '</div>' : '') +
-    '<div id="oe_lines" style="display:flex;flex-direction:column;gap:10px">' + (o.lines.length ? o.lines.map((l, i) => lineHtmlV(i, l)).join('') : lineHtml(0)) + '</div>' +
+    '<label class="check"><input type="checkbox" class="splitchk" data-for="oe_lines"' + (hasLineShip(o) ? ' checked' : '') + '>品目ごとに出荷元・追跡番号を分ける（一部の品目だけ産地直送など）</label>' +
+    '<div id="oe_lines" class="edit' + (hasLineShip(o) ? ' split' : '') + '" style="display:flex;flex-direction:column;gap:10px">' + (o.lines.length ? o.lines.map((l, i) => lineHtmlV(i, l)).join('') : lineHtml(0)) + '</div>' +
     '<button class="btn ghost" data-act="addline" style="min-height:40px">＋ 商品を追加（配送料など）</button>' +
     '<div class="sumbox"><span class="note" id="oe_note">合計</span><b id="oe_total"></b></div></section>';
 }
@@ -828,11 +854,13 @@ function invMismatch(o) {
 async function saveOrderEdit(id) {
   const o = D.orders.find((x) => x['受注ID'] === id); if (!o) return;
   const fields = { '出荷予定日': val('e_plan'), '出荷元': val('e_from'), '追跡番号': val('e_track'), '支払期日': val('e_due'), 'メモ': val('e_memo') };
-  const lines = [...document.querySelectorAll('#oe_lines .line-item')].map((el) => ({ productId: el.querySelector('.l_p').value, qty: el.querySelector('.l_q').value, price: el.querySelector('.l_u').value || 0 })).filter((l) => l.productId || num(l.qty));
+  const split = document.getElementById('oe_lines').classList.contains('split');
+  const lines = [...document.querySelectorAll('#oe_lines .line-item')].map((el) => ({ productId: el.querySelector('.l_p').value, qty: el.querySelector('.l_q').value, price: el.querySelector('.l_u').value || 0, from: split ? el.querySelector('.l_from').value : '', tracking: split ? el.querySelector('.l_track').value.trim() : '' })).filter((l) => l.productId || num(l.qty));
   if (lines.some((l) => !l.productId || !(num(l.qty) > 0))) { alert('商品と数量が入っていない行があります。不要な行は × で消してください'); return; }
   if (!lines.length) { alert('明細を1行以上入れてください'); return; }
-  const key = (a) => a.map((l) => [l.productId, num(l.qty), num(l.price)].join('|')).join(';');
-  const linesChanged = key(lines) !== key(o.lines.map((l) => ({ productId: l['商品'], qty: l['数量'], price: l['単価'] })));
+  const key = (a) => a.map((l) => [l.productId, num(l.qty), num(l.price), l.from || '', l.tracking || ''].join('|')).join(';');
+  const linesChanged = key(lines) !== key(o.lines.map((l) => ({ productId: l['商品'], qty: l['数量'], price: l['単価'], from: l['出荷元'] || '', tracking: l['追跡番号'] || '' })));
+  const amountsChanged = lines.map((l) => [l.productId, num(l.qty), num(l.price)].join('|')).join(';') !== o.lines.map((l) => [l['商品'], num(l['数量']), num(l['単価'])].join('|')).join(';');
   const shipChanged = o['出荷日'] && fields['出荷元'] !== o['出荷元'];
   if (!linesChanged && !shipChanged) { if (await write('updateOrder', { id, fields }, '保存しました')) { ui.edit = false; render(); } return; }
   busy(true);
@@ -840,7 +868,7 @@ async function saveOrderEdit(id) {
     const data = await api('saveOrder', { id, fields, lines: linesChanged ? lines : null });
     ui.lastWrite = data; setData(data, true); busy(false); ui.edit = false; render(); toast('保存しました');
     const n = D.orders.find((x) => x['受注ID'] === id);
-    if (linesChanged && n && n.inv && !n.cancel && confirm('明細を変えたので、請求書（' + n.inv['請求番号'] + '）を新しい明細で作り直しますか（第' + (num(n.inv['版']) + 1) + '版を作ります）')) await write('issueInvoice', { id }, '請求書を作り直しました', '請求書を作り直しています…');
+    if (amountsChanged && n && n.inv && !n.cancel && confirm('明細を変えたので、請求書（' + n.inv['請求番号'] + '）を新しい明細で作り直しますか（第' + (num(n.inv['版']) + 1) + '版を作ります）')) await write('issueInvoice', { id }, '請求書を作り直しました', '請求書を作り直しています…');
   } catch (e) {
     busy(false);
     if (/不明な操作/.test(e.message)) alert('明細の変更を保存する機能は、サーバー側の更新がまだ済んでいません。明細は元のままです。日付・出荷元・メモだけを保存する場合は、明細を元に戻してから保存してください。');
@@ -861,6 +889,7 @@ function viewOrderForm(cid) {
     '<div id="of_lines" style="display:flex;flex-direction:column;gap:10px"></div><button class="btn ghost" data-act="addline" style="min-height:40px">＋ 商品を追加</button>' +
     '<div class="sumbox"><span class="note" id="of_curnote">合計（税込）</span><b id="of_total">¥0</b></div><div class="note">単価は税抜で入れてください。消費税は商品マスタの税率で計算します（海外の取引先は免税）。</div>' +
     '<div class="two"><label>出荷予定日<input type="date" id="of_plan" value="' + addDays(todayStr(), 3) + '"></label><label>出荷元<select id="of_from">' + shipFromOpts(CONFIG.LOCATIONS[0]) + '</select></label></div>' +
+    '<label class="check"><input type="checkbox" class="splitchk" data-for="of_lines">品目ごとに出荷元を分ける（一部の品目だけ産地直送など）</label>' +
     '<label>メモ（任意）<textarea id="of_memo" placeholder="納品先、条件など"></textarea></label></section>' +
     '<div class="infobox" id="of_preview"></div><button class="btn primary" data-act="createorder">登録する</button></main>';
 }
@@ -877,7 +906,8 @@ function formCustId() { const s = document.getElementById('of_c'); if (s) return
 function lineHtml(i, cur) {
   return '<div class="line-item" data-line="' + i + '"><label style="font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px">商品<select class="l_p">' + orderProdOpts(formCustId(), '') + '</select></label>' +
     '<label style="font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px">数量<input class="l_q" type="number" step="any" inputmode="decimal"></label>' +
-    '<label style="font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px">単価<input class="l_u" type="number" step="any" inputmode="decimal"><span class="l_unit"></span></label><button class="x" data-act="rmline" aria-label="削除">×</button></div>';
+    '<label style="font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px">単価<input class="l_u" type="number" step="any" inputmode="decimal"><span class="l_unit"></span></label><button class="x" data-act="rmline" aria-label="削除">×</button>' +
+    '<div class="l_shipw"><label>この品目の出荷元<select class="l_from">' + lineFromOpts('') + '</select></label><label class="l_trackw">この品目の追跡番号<input class="l_track"></label></div></div>';
 }
 /* 取引先の絞り込み：iPhone は option の hidden が効かないため、候補を作り直す */
 function filterCustSelect(text) {
@@ -943,7 +973,8 @@ function updOrderForm() {
 }
 async function createOrder() {
   const sel = document.getElementById('of_c').value; const cid = sel === '__new' ? '' : sel;
-  const lines = [...document.querySelectorAll('#of_lines .line-item')].map((el) => ({ productId: el.querySelector('.l_p').value, qty: el.querySelector('.l_q').value, price: el.querySelector('.l_u').value || 0 }));
+  const split = document.getElementById('of_lines').classList.contains('split');
+  const lines = [...document.querySelectorAll('#of_lines .line-item')].map((el) => ({ productId: el.querySelector('.l_p').value, qty: el.querySelector('.l_q').value, price: el.querySelector('.l_u').value || 0, from: split ? el.querySelector('.l_from').value : '' }));
   let newCustomer = null;
   if (sel === '__new') {
     if (!val('nc_name').trim()) { alert('新しい取引先の名前を入力してください'); return; }
@@ -2461,10 +2492,16 @@ document.addEventListener('click', async (ev) => {
       const so = D.orders.find((x) => x['受注ID'] === id); if (!so) break;
       const from = val('f_from') || so['出荷元'];
       const date = val('f_date'), tracking = val('f_track'); // 出荷元を先に保存すると画面が描き直されるので、先に読んでおく
-      const sh = shortageOf(Object.assign({}, so, { '出荷元': from }));
-      if (sh.length && !confirm(from + ' の在庫が足りない商品があります（' + sh.map((pid) => (D.pMap[pid] || {})['商品名']).join('、') + '）。このまま出荷を記録すると、在庫がマイナスになります。記録しますか（産地から直接送った場合は「キャンセル」を押し、出荷元を「産地直送」にしてください）')) break;
+      const over = shipOver();
+      // 品目ごとに分けるときは全品目の値を送る。分けないときは品目の出荷元を受注の出荷元に戻し、品目の追跡番号を消す
+      const lines = so.lines.map((l) => { const el = document.querySelector('#f_lines .shipline[data-lid="' + l['明細ID'] + '"]');
+        return over && el ? { lineId: l['明細ID'], from: el.querySelector('.sl_from').value, tracking: el.querySelector('.sl_track').value.trim() } : { lineId: l['明細ID'], from: '', tracking: '' }; });
+      const sh = shortageOf(so, from, over || Object.fromEntries(so.lines.map((l) => [l['明細ID'], ''])));
+      if (sh.length && !confirm('出荷元の在庫が足りない商品があります（' + sh.map((pid) => (D.pMap[pid] || {})['商品名']).join('、') + '）。このまま出荷を記録すると、在庫がマイナスになります。記録しますか（産地から直接送った品目があるときは「キャンセル」を押し、その品目の出荷元を「産地直送」にしてください）')) break;
       if (from !== so['出荷元'] && !(await write('updateOrder', { id, fields: { '出荷元': from } }, null, '出荷元を変えています…'))) break;
-      await write('recordShip', { id, date, tracking }, from === DIRECT ? '出荷を記録しました（産地直送のため在庫は減っていません）' : '出荷を記録しました'); break;
+      const allDirect = so.lines.every((l) => (over && over[l['明細ID']] ? over[l['明細ID']] : from) === DIRECT);
+      const someDirect = so.lines.some((l) => (over && over[l['明細ID']] ? over[l['明細ID']] : from) === DIRECT);
+      await write('recordShip', { id, date, tracking, lines }, allDirect ? '出荷を記録しました（産地直送のため在庫は減っていません）' : someDirect ? '出荷を記録しました（産地直送の品目は在庫から減らしていません）' : '出荷を記録しました'); break;
     }
     case 'invoice': await write('recordInvoice', { id, date: val('f_date') }, '請求を記録し、請求書PDFを作りました', '請求書を作っています…'); break;
     case 'invissue': if (!el.dataset.re || confirm('今の受注の内容で請求書を作り直します。請求番号は同じで、版が1つ上がります')) await write('issueInvoice', { id }, '請求書PDFを作りました', '請求書を作っています…'); break;
@@ -2595,7 +2632,9 @@ document.addEventListener('change', (ev) => {
   if (t.id === 'cust_bill') { ui.custBill = t.value; document.getElementById('clist').innerHTML = custListHtml(); return; }
   if (t.id === 'tk_loc') { if (document.querySelector('#tk_rows .take-row.new') && !confirm('追加した商品はまだ記録していません。拠点を変えると消えます。変えますか')) { t.value = (/[?&]l=([^&]*)/.exec(location.hash) || [])[1] ? decodeURIComponent(/[?&]l=([^&]*)/.exec(location.hash)[1]) : CONFIG.LOCATIONS[0]; return; } go('#/stocktake?l=' + encodeURIComponent(t.value)); return; }
   if (t.id === 'tkn_p') { updTakeNew(); return; }
-  if (t.id === 'f_from') { const so = D.orders.find((x) => x['受注ID'] === t.dataset.id); const n = document.getElementById('f_shipnote'); if (so && n) n.innerHTML = shipStockNote(Object.assign({}, so, { '出荷元': t.value })); return; }
+  if (t.classList && t.classList.contains('splitchk')) { const w = document.getElementById(t.dataset.for); if (w) w.classList.toggle('split', t.checked); return; }
+  if (t.id === 'f_split') document.getElementById('f_lines').classList.toggle('hidden', !t.checked);
+  if (t.id === 'f_from' || t.id === 'f_split' || (t.classList && t.classList.contains('sl_from'))) { const f = document.getElementById('shipform'); const so = f && D.orders.find((x) => x['受注ID'] === f.dataset.id); const n = document.getElementById('f_shipnote'); if (so && n) n.innerHTML = shipStockNote(so, val('f_from'), shipOver() || Object.fromEntries(so.lines.map((l) => [l['明細ID'], '']))); return; }
   if (t.id === 'cf_bill') { document.getElementById('cf_newbill').classList.toggle('hidden', t.value !== '__new'); if (t.value === '__new') { const nm = document.getElementById('nb_name'); if (nm) nm.focus(); } return; }
   if (t.id === 'nb_pay') { document.getElementById('nb_days').disabled = t.value !== '日数指定'; return; }
   if (t.id === 'nb_country') { document.getElementById('nb_cur').value = t.value === 'JP' ? 'JPY' : 'EUR'; return; }
