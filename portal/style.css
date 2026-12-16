@@ -493,3 +493,5 @@ nav.tabs a.pc-only{display:none}
 @media (min-width:1024px){.insight .tbl.comp th:nth-child(2),.insight .tbl.comp td:nth-child(2){padding-right:24px}}
 /* 一覧の表：次の作業と期日を1行で表示する */
 .tbl .nw{white-space:nowrap}
+/* ダッシュボードの数字（PC）：売上、今年度の累計、進行中の受注の3つ */
+@media (min-width:1024px){.kpis.three{gap:12px}}

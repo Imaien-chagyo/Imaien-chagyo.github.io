@@ -666,15 +666,11 @@ function viewDashPC() {
   const over = unpaid.filter((o) => o['支払期日'] && dayDiff(o['支払期日']) < 0);
   const sum = (a) => a.reduce((x, o) => x + o.yenGross, 0);
   const oldest = over.reduce((m, o) => Math.max(m, -dayDiff(o['支払期日'])), 0);
-  const cash = cashOf(cur);
   const cnt = (st) => D.orders.filter((o) => o.status === st).length;
   const kpi = (label, value, sub, cls, href) => '<a class="kpi kpi-l' + (cls ? ' ' + cls : '') + '"' + (href ? ' href="' + href + '"' : '') + '><span>' + label + '</span><b>' + value + '</b><small>' + sub + '</small></a>';
-  const kpis = '<section class="kpis six">' +
+  const kpis = '<section class="kpis three">' +
     kpi((+cur.slice(5)) + '月の売上', man(tot(cur)), pctLabel(tot(cur), tot(shiftMonth(cur, -12)), '前年同月比')) +
     kpi('今年度の累計（税抜）', man(fyCur), pctLabel(fyCur, fyPrev, '前年度の同じ時期と比べて')) +
-    kpi((+cur.slice(5)) + '月に入ってくるお金', yen(cash.inSum), '入金済み ' + yen(cash.inDoneSum) + '・予定 ' + yen(cash.inPlanSum), '', '#/cash') +
-    kpi((+cur.slice(5)) + '月に出ていくお金', yen(cash.outSum), '支払済み ' + yen(cash.outDoneSum) + '・予定 ' + yen(cash.outPlanSum), '', '#/cash') +
-    kpi((+cur.slice(5)) + '月の差し引き', (cash.net < 0 ? '−' : '') + yen(Math.abs(cash.net)), '入ってくるお金 − 出ていくお金（予定を含む、税込）', cash.net < 0 ? 'warn-red' : '', '#/cash') +
     kpi('進行中の受注', (cnt('unshipped') + cnt('uninvoiced') + cnt('unpaid')) + '件', '出荷待ち ' + cnt('unshipped') + '・請求待ち ' + cnt('uninvoiced') + '・入金待ち ' + cnt('unpaid'), '', '#/orders" data-act="goorders" data-chip="active') + '</section>';
 
   // B：会計年度の月別売上（国内と海外の積み上げ、前年度の同じ月を線で表示）
