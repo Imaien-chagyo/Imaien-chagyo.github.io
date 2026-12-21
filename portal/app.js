@@ -500,8 +500,18 @@ function viewCash(q) {
   const r = cashOf(k); const ml = (x) => x.slice(0, 4) + '年' + (+x.slice(5)) + '月';
   const rows = (a, empty) => a.length ? a.slice().sort((x, y) => (x.d || '').localeCompare(y.d || '')).map((x) => '<a class="row" href="' + x.href + '"><span class="t" style="flex:none;width:44px">' + md(x.d) + '</span><span class="c">' + esc(x.label) + (x.kind ? '<span class="tag">' + x.kind + '</span>' : '') + (x.over ? '<span class="tag" style="background:var(--red-bg);color:var(--red)">期日超過</span>' : '') + '</span><b style="flex:none">' + yen(x.amt) + '</b></a>').join('') : '<div class="empty">' + empty + '</div>';
   const sec = (title, a, total, empty) => '<div class="h2row"><p class="sec-title">' + title + '（' + a.length + '件）</p><b>' + yen(total) + '</b></div><div class="card list">' + rows(a, empty) + '</div>';
+  // この月に受注したもの（受注日の月）と、この月の売上（請求日の月）。どちらも税抜
+  const inK = (s) => !!s && String(s).slice(0, 7) === k;
+  const got = D.orders.filter((o) => !o.cancel && inK(o['受注日'])).sort((a, b) => (a['受注日'] || '').localeCompare(b['受注日'] || '') || a.no.localeCompare(b.no));
+  const gotSum = got.reduce((t, o) => t + o.yen, 0);
+  const sales = D.orders.filter((o) => !o.cancel && inK(o['請求日'])).reduce((t, o) => t + o.yen, 0);
+  const stColor = { unshipped: '', uninvoiced: 'amber', unpaid: 'amber', done: 'green' };
+  const gotRows = got.length ? got.map((o) => '<a class="row" href="#/order/' + encodeURIComponent(o['受注ID']) + '"><span class="t" style="flex:none;width:44px">' + md(o['受注日']) + '</span><span class="c">' + esc(o.no + '　' + custLabel(o.c)) + '<span class="note" style="display:block">' + esc(o.summary) + '</span></span><span class="pill nw ' + (stColor[o.status] || '') + '" style="flex:none">' + STATUS_LABEL[o.status] + '</span><b style="flex:none">' + yen(o.yen) + '</b></a>').join('') : '<div class="empty">この月に受注したものはありません</div>';
   return top(ml(k) + 'の入金と出金', { back: true }) + '<main class="view wide" style="gap:12px">' +
     '<div class="btns"><a class="btn ghost" href="#/cash?m=' + shiftMonth(k, -1) + '">‹ ' + (+shiftMonth(k, -1).slice(5)) + '月</a><a class="btn ghost" href="#/cash?m=' + shiftMonth(k, 1) + '">' + (+shiftMonth(k, 1).slice(5)) + '月 ›</a></div>' +
+    '<section class="kpis"><div class="kpi"><span>この月の受注</span><b>' + yen(gotSum) + '</b></div><div class="kpi"><span>この月の売上（請求ベース）</span><b>' + yen(sales) + '</b></div></section>' +
+    '<div class="h2row"><p class="sec-title">この月に受注したもの（' + got.length + '件）</p><b>' + yen(gotSum) + '</b></div><div class="card list">' + gotRows + '</div>' +
+    '<div class="note">受注と売上の金額は円・税抜です。受注は受注日の月、売上は請求日の月で数えます（キャンセルは除きます）。ユーロの受注は受注の為替レートで円にしています。</div>' +
     '<section class="kpis"><div class="kpi"><span>入ってくるお金</span><b>' + yen(r.inSum) + '</b></div><div class="kpi"><span>出ていくお金</span><b>' + yen(r.outSum) + '</b></div><div class="kpi"><span>差し引き</span><b style="color:' + (r.net < 0 ? 'var(--red)' : 'var(--green-d)') + '">' + (r.net < 0 ? '−' : '') + yen(Math.abs(r.net)) + '</b></div></section>' +
     '<div class="note">金額は円・税込です。「済」は入金日・支払日・精算日、「予定」は支払期日で数えます。ユーロの受注は受注の為替レート（なければ最新のレート）で円にしています。今月を見ているときは、前の月までに期日が来たのにまだ入金や支払がないものも「予定」に入れ、「期日超過」の印を付けています。</div>' +
     sec('入金済み', r.inDone, r.inDoneSum, 'この月の入金はありません') + sec('入金予定（支払期日がこの月）', r.inPlan, r.inPlanSum, '入金予定はありません') +
