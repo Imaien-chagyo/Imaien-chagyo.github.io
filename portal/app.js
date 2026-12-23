@@ -495,6 +495,33 @@ function cashOf(k) {
   r.inSum = r.inDoneSum + r.inPlanSum; r.outSum = r.outDoneSum + r.outPlanSum; r.net = r.inSum - r.outSum;
   return r;
 }
+/** 受注の売上と粗利（税抜の円）。粗利は商品マスタの仕入単価で計算し、仕入単価がない明細は noCost に分けて粗利に含めない */
+function marginOf(orders) {
+  const r = { rev: 0, known: 0, cost: 0, noCost: 0, missing: {} };
+  orders.forEach((o) => insLines(o).forEach((l) => {
+    r.rev += l.rev;
+    if (l.cost != null) { r.known += l.rev; r.cost += l.cost; }
+    else { r.noCost += l.rev; const m = r.missing[l.pid] || (r.missing[l.pid] = { pid: l.pid, p: l.p, rev: 0 }); m.rev += l.rev; }
+  }));
+  r.profit = r.known - r.cost; r.missList = Object.keys(r.missing).map((k) => r.missing[k]).sort((a, b) => b.rev - a.rev);
+  return r;
+}
+/** 月別ページの「売上のうちの粗利」：内訳の棒、仕入単価がない商品の注意、受注ごとの粗利 */
+function cashMargin(sold, g) {
+  if (!sold.length) return '';
+  const signed = (v) => (v < 0 ? '−' : '') + yen(Math.abs(v));
+  // 赤字の月や値引きの行がある月は、割合の棒では正しく表せないため金額だけを出す
+  const parts = [['', '粗利', g.profit], ['cost', '原価', g.cost]].concat(g.missList.length ? [['none', '仕入単価なし', g.noCost]] : []);
+  const barOk = g.rev > 0 && parts.every((x) => x[2] >= 0);
+  const bar = barOk ? '<div class="mbar">' + parts.map((x) => '<i class="' + x[0] + '" style="width:' + (x[2] / g.rev * 100).toFixed(2) + '%"></i>').join('') + '</div>' : '';
+  const legend = '<div class="legend mlegend">' + parts.map((x) => '<span><i class="sw ' + (x[0] || 'profit') + '"></i>' + x[1] + ' ' + signed(x[2]) + (barOk && !g.missList.length ? '（' + pctTxt(x[2], g.rev) + '）' : '') + '</span>').join('') + '</div>';
+  const warn = g.missList.length ? '<div class="warnbox">仕入単価が登録されていない商品の売上 ' + signed(g.noCost) + ' は、粗利にも粗利率にも含めていません。商品マスタで仕入単価を入れると計算に入ります。<br>' + g.missList.map((m) => '<a href="#/product-edit/' + encodeURIComponent(m.pid) + '">' + esc(m.p['商品名'] || m.pid) + '</a>（' + signed(m.rev) + '）').join('、') + '</div>' : '';
+  const rows = sold.map((o) => { const x = marginOf([o]); const none = !x.known;
+    return '<a class="row" href="#/order/' + encodeURIComponent(o['受注ID']) + '"><span class="t" style="flex:none;width:44px">' + md(o['請求日']) + '</span><span class="c">' + esc(o.no + '　' + custLabel(o.c)) + '<span class="note" style="display:block;white-space:normal">売上 ' + signed(o.yen) + (x.missList.length && !none ? '（うち仕入単価なし ' + signed(x.noCost) + '）' : '') + '</span></span>' +
+      (none ? '<span class="note" style="flex:none">' + (x.missList.length ? '仕入単価なし' : '—') + '</span>' : '<span style="flex:none;text-align:right"><b' + (x.profit < 0 ? ' style="color:var(--red)"' : '') + '>' + signed(x.profit) + '</b><span class="note" style="display:block">' + pctTxt(x.profit, x.known) + '</span></span>') + '</a>'; }).join('');
+  return '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><b style="font-size:14px">この月の売上のうちの粗利</b>' + bar + legend + '</section>' + warn +
+    '<details class="lowbox"><summary>受注ごとの粗利を見る（この月に請求した' + sold.length + '件）</summary><div class="card list">' + rows + '</div></details>';
+}
 function viewCash(q) {
   const k = /^\d{4}-\d{2}$/.test(q.get('m') || '') ? q.get('m') : todayStr().slice(0, 7);
   const r = cashOf(k); const ml = (x) => x.slice(0, 4) + '年' + (+x.slice(5)) + '月';
@@ -504,14 +531,18 @@ function viewCash(q) {
   const inK = (s) => !!s && String(s).slice(0, 7) === k;
   const got = D.orders.filter((o) => !o.cancel && inK(o['受注日'])).sort((a, b) => (a['受注日'] || '').localeCompare(b['受注日'] || '') || a.no.localeCompare(b.no));
   const gotSum = got.reduce((t, o) => t + o.yen, 0);
-  const sales = D.orders.filter((o) => !o.cancel && inK(o['請求日'])).reduce((t, o) => t + o.yen, 0);
+  const sold = D.orders.filter((o) => !o.cancel && inK(o['請求日'])).sort((a, b) => a['請求日'].localeCompare(b['請求日']) || a.no.localeCompare(b.no));
+  const sales = sold.reduce((t, o) => t + o.yen, 0);
+  const g = marginOf(sold); const gSub = g.missList.length ? '<small>仕入単価がわかる売上 ' + yen(g.known) + ' の分</small>' : '';
   const stColor = { unshipped: '', uninvoiced: 'amber', unpaid: 'amber', done: 'green' };
   const gotRows = got.length ? got.map((o) => '<a class="row" href="#/order/' + encodeURIComponent(o['受注ID']) + '"><span class="t" style="flex:none;width:44px">' + md(o['受注日']) + '</span><span class="c">' + esc(o.no + '　' + custLabel(o.c)) + '<span class="note" style="display:block">' + esc(o.summary) + '</span></span><span class="pill nw ' + (stColor[o.status] || '') + '" style="flex:none">' + STATUS_LABEL[o.status] + '</span><b style="flex:none">' + yen(o.yen) + '</b></a>').join('') : '<div class="empty">この月に受注したものはありません</div>';
   return top(ml(k) + 'の入金と出金', { back: true }) + '<main class="view wide" style="gap:12px">' +
     '<div class="btns"><a class="btn ghost" href="#/cash?m=' + shiftMonth(k, -1) + '">‹ ' + (+shiftMonth(k, -1).slice(5)) + '月</a><a class="btn ghost" href="#/cash?m=' + shiftMonth(k, 1) + '">' + (+shiftMonth(k, 1).slice(5)) + '月 ›</a></div>' +
-    '<section class="kpis"><div class="kpi"><span>この月の受注</span><b>' + yen(gotSum) + '</b></div><div class="kpi"><span>この月の売上（請求ベース）</span><b>' + yen(sales) + '</b></div></section>' +
+    '<section class="kpis four"><div class="kpi"><span>この月の受注</span><b>' + yen(gotSum) + '</b></div><div class="kpi"><span>この月の売上（請求ベース）</span><b>' + yen(sales) + '</b></div>' +
+    '<div class="kpi"><span>売上のうちの粗利</span><b' + (g.profit < 0 ? ' style="color:var(--red)"' : '') + '>' + (g.known ? (g.profit < 0 ? '−' : '') + yen(Math.abs(g.profit)) : '—') + '</b>' + gSub + '</div>' +
+    '<div class="kpi"><span>粗利率</span><b>' + pctTxt(g.profit, g.known) + '</b>' + gSub + '</div></section>' + cashMargin(sold, g) +
     '<div class="h2row"><p class="sec-title">この月に受注したもの（' + got.length + '件）</p><b>' + yen(gotSum) + '</b></div><div class="card list">' + gotRows + '</div>' +
-    '<div class="note">受注と売上の金額は円・税抜です。受注は受注日の月、売上は請求日の月で数えます（キャンセルは除きます）。ユーロの受注は受注の為替レートで円にしています。</div>' +
+    '<div class="note">受注と売上の金額は円・税抜です。受注は受注日の月、売上は請求日の月で数えます（キャンセルは除きます）。ユーロの受注は受注の為替レートで円にしています。粗利は、売上から、商品マスタの今の仕入単価に数量を掛けた原価を引いた金額です。送料や経費は引いていません。過去の月も今の仕入単価で計算するため、当時の仕入単価が違う場合は実際の粗利とずれます。</div>' +
     '<section class="kpis"><div class="kpi"><span>入ってくるお金</span><b>' + yen(r.inSum) + '</b></div><div class="kpi"><span>出ていくお金</span><b>' + yen(r.outSum) + '</b></div><div class="kpi"><span>差し引き</span><b style="color:' + (r.net < 0 ? 'var(--red)' : 'var(--green-d)') + '">' + (r.net < 0 ? '−' : '') + yen(Math.abs(r.net)) + '</b></div></section>' +
     '<div class="note">金額は円・税込です。「済」は入金日・支払日・精算日、「予定」は支払期日で数えます。ユーロの受注は受注の為替レート（なければ最新のレート）で円にしています。今月を見ているときは、前の月までに期日が来たのにまだ入金や支払がないものも「予定」に入れ、「期日超過」の印を付けています。</div>' +
     sec('入金済み', r.inDone, r.inDoneSum, 'この月の入金はありません') + sec('入金予定（支払期日がこの月）', r.inPlan, r.inPlanSum, '入金予定はありません') +
