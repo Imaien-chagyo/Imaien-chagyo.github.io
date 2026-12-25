@@ -726,13 +726,14 @@ function viewDashPC() {
   const oldest = over.reduce((m, o) => Math.max(m, -dayDiff(o['支払期日'])), 0);
   const cnt = (st) => D.orders.filter((o) => o.status === st).length;
   const kpi = (label, value, sub, cls, href) => '<a class="kpi kpi-l' + (cls ? ' ' + cls : '') + '"' + (href ? ' href="' + href + '"' : '') + '><span>' + label + '</span><b>' + value + '</b><small>' + sub + '</small></a>';
+  // 今月の売上は、まだ請求していない受注（下のグラフの請求予定と同じ数え方）も足した金額にする
+  const pend = pendingSales(); const pendCur = pend[cur] || { amt: 0, n: 0 }; const curAll = tot(cur) + pendCur.amt;
   const kpis = '<section class="kpis three">' +
-    kpi((+cur.slice(5)) + '月の売上', man(tot(cur)), pctLabel(tot(cur), tot(shiftMonth(cur, -12)), '前年同月比')) +
+    kpi((+cur.slice(5)) + '月の売上（税抜）', man(curAll), (pendCur.n ? 'うち未請求 ' + man(pendCur.amt) + '（' + pendCur.n + '件）・' : '') + pctLabel(curAll, tot(shiftMonth(cur, -12)), '前年同月比')) +
     kpi('今年度の累計（税抜）', man(fyCur), pctLabel(fyCur, fyPrev, '前年度の同じ時期と比べて')) +
     kpi('進行中の受注', (cnt('unshipped') + cnt('uninvoiced') + cnt('unpaid')) + '件', '出荷待ち ' + cnt('unshipped') + '・請求待ち ' + cnt('uninvoiced') + '・入金待ち ' + cnt('unpaid'), '', '#/orders" data-act="goorders" data-chip="active') + '</section>';
 
   // B：会計年度の月別売上（国内と海外の積み上げ、前年度の同じ月を線で表示）
-  const pend = pendingSales();
   const vals = months.map((k) => ({ k, jp: sp[k] ? sp[k].jp : 0, os: sp[k] ? sp[k].os : 0, pend: pend[k] ? pend[k].amt : 0, pendN: pend[k] ? pend[k].n : 0, prev: tot(shiftMonth(k, -12)), future: k > cur }));
   const maxV = Math.max(1, ...vals.map((v) => Math.max(v.jp + v.os + v.pend, v.prev)));
   const step = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000].map((x) => x * 10000).find((x) => x * 4 >= maxV) || Math.ceil(maxV / 4);
@@ -829,7 +830,7 @@ function viewDash() {
 
   return top('今井園ポータル', { sub: jpDate(todayStr()), logout: true }) +
     '<main class="view wide">' +
-    '<section class="kpis"><div class="kpi"><span>' + mlabel(cur) + 'の売上</span><b>' + man(vals[5]) + '</b></div><div class="kpi"><span>' + mlabel(ms[4]) + 'の売上</span><b>' + man(vals[4]) + '</b></div><div class="kpi" title="' + esc(fyLabel()) + '"><span>今年度の累計</span><b>' + man(fyTotal) + '</b></div></section>' +
+    '<section class="kpis"><div class="kpi"><span>' + mlabel(cur) + 'の売上</span><b>' + man(vals[5] + pv[5]) + '</b>' + (pv[5] ? '<small>うち未請求 <span style="white-space:nowrap">' + man(pv[5]) + '</span></small>' : '') + '</div><div class="kpi"><span>' + mlabel(ms[4]) + 'の売上</span><b>' + man(vals[4]) + '</b></div><div class="kpi" title="' + esc(fyLabel()) + '"><span>今年度の累計</span><b>' + man(fyTotal) + '</b></div></section>' +
     '<div class="dcols"><div class="dcol">' +
     '<section class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="h2row"><h2>月別の売上</h2><span class="note">万円・税抜・請求ベース</span></div>' +
     '<div class="legend"><span><span class="sw"></span>売上</span><span><span class="sw pendsw"></span>請求予定</span><span class="ro">' + mlabel(ms[sel]) + '：' + man(vals[sel]) + (pv[sel] ? '＋予定 ' + man(pv[sel]) : '') + '</span></div>' + chart + '<div class="note">点線は、まだ請求していない受注の金額です（今月の分）。月をタップすると金額が出て、もう一度タップするとその月の入金と出金のページを開きます。</div><a class="btn ghost" href="#/insight" style="min-height:40px">インサイト（取引先・商品・在庫・お金の分析）を見る ›</a></section>' +
